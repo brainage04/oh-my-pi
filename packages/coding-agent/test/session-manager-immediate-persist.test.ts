@@ -269,20 +269,17 @@ describe("SessionManager JSONL software-crash durability", () => {
 			return { reloaded, branch, priorId, discarded, discardedId, childId, usageBefore, marker };
 		}
 
-		it("reparents metadata children and keeps billed usage", async () => {
+		it("re-appends metadata children on the kept chain and keeps the discarded turn in the journal", async () => {
 			const r = await discardAfter(manager => manager.appendServiceTierChange(null));
-			expect(r.branch.some(entry => entry.id === r.discardedId || entry.type === "model_usage")).toBe(false);
-			expect(r.branch).toContainEqual(expect.objectContaining({ id: r.childId, parentId: r.priorId }));
-			expect(r.reloaded.getEntries()).toContainEqual(
-				expect.objectContaining({
-					type: "model_usage",
-					parentId: r.childId,
-					provider: r.discarded.provider,
-					model: r.discarded.model,
-					usage: r.discarded.usage,
-				}),
-			);
-			expect(r.branch.at(-1)).toMatchObject({ ...r.marker, parentId: r.childId });
+			expect(r.branch.some(entry => entry.id === r.discardedId)).toBe(false);
+			// The metadata child is re-appended on the kept chain, so the persisted
+			// lines alone select the branch and the discarded entry stays in the
+			// journal, off-branch.
+			const keptTier = r.branch.find(entry => entry.type === "service_tier_change");
+			expect(keptTier).toMatchObject({ parentId: r.priorId, serviceTier: null });
+			expect(r.reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: r.discardedId }));
+			expect(r.reloaded.getEntries().some(entry => entry.type === "model_usage")).toBe(false);
+			expect(r.branch.at(-1)).toMatchObject({ ...r.marker, parentId: keptTier?.id });
 			expect(r.reloaded.getUsageStatistics()).toEqual(r.usageBefore);
 			await r.reloaded.close();
 		});
