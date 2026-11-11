@@ -71,6 +71,7 @@ async function createHarness(
 		extensionRunner?: ExtensionRunner;
 		model?: { provider: string; id: string };
 		ownedAsyncJobManager?: AsyncJobManager;
+		persistSession?: boolean;
 	} = {},
 ) {
 	const mock = createMockModel({ ...options.model, responses });
@@ -92,7 +93,9 @@ async function createHarness(
 			convertToLlm,
 			streamFn: mock.stream,
 		}),
-		sessionManager: SessionManager.inMemory(sharedDir.path()),
+		sessionManager: options.persistSession
+			? SessionManager.create(sharedDir.path(), sharedDir.path())
+			: SessionManager.inMemory(sharedDir.path()),
 		settings,
 		modelRegistry: sharedModelRegistry,
 		toolRegistry: new Map(tools.map(tool => [tool.name, tool])),
@@ -141,13 +144,37 @@ function branchMessages(session: AgentSession): AgentMessage[] {
 	return session.sessionManager.getBranch().flatMap(entry => (entry.type === "message" ? [entry.message] : []));
 }
 
-/** No blank turn survives in live state, the active branch, or the physical journal (reload rebuilds from its last entry). */
-function expectNoBlankTurns(session: AgentSession): void {
-	const journal = session.sessionManager
-		.getEntries()
-		.flatMap(entry => (entry.type === "message" ? [entry.message] : []));
-	for (const messages of [session.agent.state.messages, branchMessages(session), journal]) {
+/**
+ * No blank turn survives in live state or the active branch. One left in the journal sits off the branch behind a
+ * marker naming it, and a reload (which rebuilds from the journal's last entry) does not bring it back.
+ */
+async function expectNoBlankTurns(session: AgentSession): Promise<void> {
+	for (const messages of [session.agent.state.messages, branchMessages(session)]) {
 		expect(blankTurns(messages)).toEqual([]);
+	}
+	const entries = session.sessionManager.getEntries();
+	const journaledBlankTurns = entries.filter(
+		entry => entry.type === "message" && blankTurns([entry.message]).length > 0,
+	);
+	// The discard appends a marker and leaves the turn in the journal, where a rewrite would have removed it.
+	expect(journaledBlankTurns).not.toEqual([]);
+	for (const entry of journaledBlankTurns) {
+		expect(entries).toContainEqual(
+			expect.objectContaining({
+				type: "branch_summary",
+				details: expect.objectContaining({ kind: "discarded-entry-branch", discardedEntryId: entry.id }),
+			}),
+		);
+	}
+	const file = session.sessionManager.getSessionFile();
+	if (!file) throw new Error("Expected a persisted session file");
+	await session.sessionManager.flush();
+	const reloaded = await SessionManager.open(file, path.dirname(file));
+	try {
+		const reloadedMessages = reloaded.getBranch().flatMap(entry => (entry.type === "message" ? [entry.message] : []));
+		expect(blankTurns(reloadedMessages)).toEqual([]);
+	} finally {
+		await reloaded.close();
 	}
 }
 
@@ -160,14 +187,16 @@ describe("AgentSession empty stop guard", () => {
 		["a stop that only contains thinking", thinkingOnlyStop],
 		["a provider empty (thought-only error) response", emptyProviderResponse],
 	])("retries %s after a tool result and removes it durably", async (_, blankStop) => {
-		const h = await createHarness([recordCall, blankStop(), reply("finished after retry")]);
+		const h = await createHarness([recordCall, blankStop(), reply("finished after retry")], {
+			persistSession: true,
+		});
 
 		await h.run("record alpha");
 
 		expect(h.mock.calls).toHaveLength(3);
 		expect(assistantTexts(h.messages())).toEqual(["finished after retry"]);
 		expect(h.reminderCount()).toBe(1);
-		expectNoBlankTurns(h.session);
+		await expectNoBlankTurns(h.session);
 	});
 
 	it.each([
@@ -182,13 +211,13 @@ describe("AgentSession empty stop guard", () => {
 	])("caps %s retries at three, durably discarding the final turn", async (_, blankStop, finalError) => {
 		// Generic retries stay enabled: the cap must not consume them.
 		mockSchedulerWaitWithClock();
-		const h = await createHarness([recordCall, ...times(4, blankStop)], { settings: RETRY });
+		const h = await createHarness([recordCall, ...times(4, blankStop)], { settings: RETRY, persistSession: true });
 
 		await h.run("record beta");
 
 		expect(h.mock.calls).toHaveLength(5);
 		expect(h.reminderCount()).toBe(3);
-		expectNoBlankTurns(h.session);
+		await expectNoBlankTurns(h.session);
 		// The marker durably selects the discarded turn's parent, so reload cannot reactivate it.
 		expect(h.session.sessionManager.getEntries().at(-1)).toMatchObject(discardMarker);
 		expect(h.session.getContextUsage()?.tokens).toBeLessThan(10_000);

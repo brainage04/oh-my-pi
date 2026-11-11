@@ -21,6 +21,7 @@ import {
 	isEnotdir,
 	isEnotempty,
 	isFsError,
+	isRecord,
 	logger,
 	pathIsWithin,
 	spillIdOfFileName,
@@ -171,8 +172,16 @@ import {
 const JSONL_SUFFIX_LENGTH = ".jsonl".length;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
 const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
-/** `model_usage` purpose carrying the billed usage of an assistant turn removed by `discardEntryDurably`. */
-const DISCARDED_TURN_USAGE_PURPOSE = "discarded-turn";
+
+/** Whether `entry` is the branch marker `discardEntryDurably` wrote for `entryId`. */
+function isDiscardMarkerFor(entry: SessionEntry, entryId: string): boolean {
+	return (
+		entry.type === "branch_summary" &&
+		isRecord(entry.details) &&
+		entry.details.kind === DISCARDED_ENTRY_BRANCH_MARKER &&
+		entry.details.discardedEntryId === entryId
+	);
+}
 /**
  * Read-back-and-retry passes one full rewrite makes after meeting another
  * writer's entries. Each pass re-reads the file, so only a writer that appends
@@ -1287,6 +1296,14 @@ export class SessionManager {
 	 */
 	#landedRewrite: { sessionFile: string; entryCount: number; lastEntry: SessionEntry | undefined } | undefined;
 	/**
+	 * A publish queued by {@link #rewriteAtomically} that has not started
+	 * serializing yet, with the disk epoch it was queued under. A second rewrite
+	 * requested in that window joins it instead of queueing another full-file
+	 * write: the queued task serializes the entries when it runs, so it already
+	 * carries the later in-place changes.
+	 */
+	#queuedRewrite: { readonly epoch: number; readonly done: Promise<void> } | undefined;
+	/**
 	 * Active {@link moveTo} relocation. Concurrent completed appends write a
 	 * full body to the live path: source while it still exists, destination
 	 * once rename has landed (source gone). Never recreates a vacated source.
@@ -2080,10 +2097,17 @@ export class SessionManager {
 	async #rewriteAtomically(): Promise<void> {
 		if (!this.#persist || !this.#sessionFile) return;
 		if (this.#released) return;
+		// A publish queued under the current epoch and not yet started will
+		// serialize the entries when it runs, so it already carries this
+		// request's in-place changes: join it instead of queueing a second
+		// whole-file write in the same turn (prune + title, two prune passes).
+		const queued = this.#queuedRewrite;
+		if (queued && queued.epoch === this.#diskEpoch) return queued.done;
 
 		const startEpoch = this.#diskEpoch;
-		await this.#scheduleDiskWork(
+		const done = this.#scheduleDiskWork(
 			async () => {
+				if (this.#queuedRewrite?.epoch === startEpoch) this.#queuedRewrite = undefined;
 				if (await this.#runFencedAtomicRewrite(startEpoch)) {
 					this.#fileIsCurrent = true;
 					this.#materializeBreadcrumb();
@@ -2093,6 +2117,8 @@ export class SessionManager {
 			},
 			{ epoch: startEpoch },
 		);
+		this.#queuedRewrite = { epoch: startEpoch, done };
+		await done;
 	}
 
 	/**
@@ -4882,57 +4908,51 @@ export class SessionManager {
 	 *
 	 * The loader reconstructs the active branch from the last physical journal
 	 * entry, so changing the in-memory leaf alone is lost on reload. Known
-	 * metadata children are chained onto the discarded entry's parent before the
-	 * entry is removed. If any child may carry content, the subtree is preserved
-	 * off-branch instead. Both paths append a metadata-only branch marker and
-	 * rewrite the journal, making the selected path durable.
+	 * metadata children are chained onto the discarded entry's parent by
+	 * appending copies of them on the kept chain, so the persisted lines already
+	 * say what the branch is. A metadata-only branch marker closes the chain.
 	 *
-	 * A removed assistant turn was still billed, so its usage is re-journaled as
-	 * an off-branch `model_usage` entry; session totals and `omp stats` keep
-	 * counting it. A subtree preserved off-branch keeps its own usage.
+	 * The discarded entry itself stays in the journal, off the branch. If any
+	 * child may carry content, the subtree is preserved off-branch instead, and
+	 * the marker still selects the path.
+	 *
+	 * A kept assistant turn keeps its billed usage on its own line, which the
+	 * loader counts; re-journaling it as a `model_usage` entry would count the
+	 * turn twice.
 	 */
 	async discardEntryDurably(entryId: string): Promise<void> {
 		const entry = this.#index.get(entryId);
 		if (!entry) return;
+		// The callers move the leaf to the entry's parent before calling this (see
+		// `discardAssistantTurn`), which writes nothing, so the entry being off the
+		// branch says nothing about whether it was already discarded. The marker is
+		// the durable evidence: with one present, a second call would branch back
+		// past it and drop the turns after it.
+		if (this.#entries.some(candidate => isDiscardMarkerFor(candidate, entryId))) {
+			// The marker is in memory from the moment it is appended, so a second call must
+			// wait for the first one's persistence, and see its failure, rather than return early.
+			await this.flush();
+			return;
+		}
 		const children = this.#index.childrenOf(entryId);
 		const canReparentChildren = children.every(
 			child => child.type === "service_tier_change" || child.type === "sampling_change",
 		);
 		let leafId = entry.parentId;
 		if (canReparentChildren) {
+			this.#setLeaf(leafId);
 			for (const child of children) {
-				child.parentId = leafId;
-				if (child.type === "sampling_change") child.activeLeafId = leafId;
-				else leafId = child.id;
-			}
-			this.#entries = this.#entries.filter(candidate => candidate.id !== entryId);
-			this.#index.rebuild(this.#entries);
-			if (entry.type === "message" && entry.message.role === "assistant") {
-				const { api, provider, model, usage, stopReason, errorMessage } = entry.message;
-				// Off-branch like late usage: totals count every entry, and the kept
-				// chain stays made of entries collab guests replicate.
-				this.#recordEntry({
-					type: "model_usage",
-					id: generateId(this.#index),
-					parentId: leafId,
-					timestamp: entry.timestamp,
-					runtime: currentRuntimeIdentity(),
-					activeLeafId: leafId,
-					purpose: DISCARDED_TURN_USAGE_PURPOSE,
-					api,
-					provider,
-					model,
-					usage,
-					stopReason,
-					...(errorMessage === undefined ? {} : { errorMessage }),
-				});
+				if (child.type === "sampling_change") this.appendSamplingChange(child.sampling);
+				else if (child.type === "service_tier_change") leafId = this.appendServiceTierChange(child.serviceTier);
 			}
 		}
 		this.branchWithSummary(leafId, "", {
 			kind: DISCARDED_ENTRY_BRANCH_MARKER,
 			discardedEntryId: entryId,
 		});
-		await this.rewriteEntries();
+		// turn-recovery relies on this await: the marker must be confirmed before the
+		// caller treats the turn as gone, or a kill mid-retry resurfaces it.
+		await this.flush();
 	}
 
 	/** Like branch(), but also records a branch_summary of the abandoned path. */

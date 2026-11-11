@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fork patches
+
+- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
+
 ## [19.4.10] - 2026-12-09
 
 ### Breaking Changes
