@@ -62,7 +62,7 @@ async function writeSubagent(
 }
 
 describe("restoreSession (omp --restore)", () => {
-	const ids = ["Cut", "Done", "Killed", "Fresh", "Kid"];
+	const ids = ["Cut", "Done", "Killed", "Fresh", "Kid", "Finished"];
 	let root: AgentSession | undefined;
 	let authStorage: AuthStorage | undefined;
 	let tempDir: TempDir | undefined;
@@ -388,5 +388,50 @@ describe("restoreSession (omp --restore)", () => {
 		} as unknown as AgentSession;
 
 		expect(await restoreSession(session)).toEqual({ turn: true, subagents: [] });
+	});
+
+	it("leaves a subagent whose run already delivered a terminal result alone", async () => {
+		setSystemTime(new Date("2026-10-13T00:00:00Z"));
+		tempDir = TempDir.createSync("@pi-restore-finished-");
+		const cwd = tempDir.path();
+		const main = SessionManager.create(cwd, path.join(cwd, "sessions"));
+		recordSessionActivation(main);
+		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
+		const mainFile = main.getSessionFile();
+		if (!mainFile) throw new Error("Expected a persisted session file");
+		// Both children stop mid-turn, as a parked subagent's transcript does: its
+		// process was disposed without appending the final message.
+		setSystemTime(new Date("2026-10-13T00:01:00Z"));
+		await writeSubagent(mainFile, cwd, "Finished", cutOff, "scout");
+		await writeSubagent(mainFile, cwd, "Cut", cutOff, "scout");
+		// The parent's own journal records that Finished's run ended.
+		setSystemTime(new Date("2026-10-13T00:02:00Z"));
+		main.appendCustomMessageEntry("async-result", "Background job Finished has completed.", true, {
+			jobs: [{ jobId: "Finished", type: "task", status: "completed", agentId: "Finished" }],
+		});
+		recordSessionActivation(main);
+		await main.ensureOnDisk();
+		await main.close();
+		const active = await SessionManager.open(mainFile);
+		setSystemTime();
+
+		manager = new AsyncJobManager({});
+		const followUp = vi
+			.spyOn(executorModule, "runSubagentFollowUpTurn")
+			.mockResolvedValue(taskResult("Cut", "Cut", { agentSource: "user", task: "Cut task" }));
+		const session = {
+			sessionManager: active,
+			asyncJobManager: manager,
+			settings: Settings.isolated(),
+			restoreInterruptedTurn: vi.fn(async () => true),
+		} as unknown as AgentSession;
+
+		const outcome = await restoreSession(session);
+
+		expect(outcome.subagents).toEqual(["Cut"]);
+		expect(followUp).toHaveBeenCalledTimes(1);
+		expect(followUp.mock.calls[0]![0]).toMatchObject({ id: "Cut" });
+		await manager.getJob("Cut")!.promise;
+		await active.close();
 	});
 });
