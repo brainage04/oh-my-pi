@@ -5,6 +5,7 @@
 ### Fork patches
 
 - Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
+- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
 
 ## [19.4.10] - 2026-12-09
 
