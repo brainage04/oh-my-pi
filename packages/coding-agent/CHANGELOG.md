@@ -7,6 +7,7 @@
 - Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
 - `omp --restore` skips a subagent whose parent already recorded its terminal task result.
 - Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
+- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
 
 ## [19.4.10] - 2026-12-09
 
