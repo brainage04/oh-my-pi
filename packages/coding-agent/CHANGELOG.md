@@ -8,6 +8,7 @@
 - `omp --restore` skips a subagent whose parent already recorded its terminal task result.
 - Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
 - OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
+- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
 
 ## [19.4.10] - 2026-12-09
 

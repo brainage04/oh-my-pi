@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test, vi } from "bun:test";
 import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, Usage } from "@oh-my-pi/pi-ai";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { Effort } from "@oh-my-pi/pi-catalog/effort";
@@ -312,6 +312,7 @@ describe("cache warmer lifecycle", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+		setSystemTime();
 		vi.restoreAllMocks();
 	});
 
@@ -445,19 +446,18 @@ describe("cache warmer lifecycle", () => {
 		expect(forced.warmer.status).toMatchObject({ state: "inactive", reason: "30-minute idle safety limit reached" });
 	});
 
-	test("warms a 1h entry during an active run but not after it settles", async () => {
-		const running = harness();
-		start(running, { cacheRetention: "long" });
+	test("keeps warming a settled 1h entry until three hours after the last request", async () => {
+		const h = harness();
+		start(h, { cacheRetention: "long" });
+		h.warmer.onAgentSettled();
+		// Refreshes at 54, 108 and 162 minutes; the next (216) falls past the 3-hour window.
+		for (let refresh = 1; refresh <= 3; refresh++) {
+			await advance(LONG_DELAY_MS);
+			expect(h.replays).toHaveLength(refresh);
+		}
+		expect(h.warmer.status).toMatchObject({ state: "inactive", reason: "3-hour idle safety limit reached" });
 		await advance(LONG_DELAY_MS);
-		expect(running.replays).toHaveLength(1);
-
-		const settled = harness({ decide: () => Promise.resolve("warm") });
-		start(settled, { cacheRetention: "long" });
-		settled.warmer.onAgentSettled();
-		expect(settled.warmer.status).toMatchObject({
-			state: "inactive",
-			reason: "cache entry outlives the 30-minute idle window",
-		});
+		expect(h.replays).toHaveLength(3);
 	});
 
 	test("reschedules from the entry write time after a tier change, not from the reschedule", async () => {
@@ -474,6 +474,17 @@ describe("cache warmer lifecycle", () => {
 		expect(h.replays).toHaveLength(1);
 	});
 
+	test("an idle refresh timer that fires after the window sends nothing", async () => {
+		const h = harness({ decide: () => Promise.resolve("warm") });
+		start(h, { cacheRetention: "long" });
+		h.warmer.onAgentSettled();
+		// The process was suspended past the 3-hour window; the 54-minute timer is still pending.
+		setSystemTime(Date.now() + 4 * 60 * 60_000);
+		await advance(LONG_DELAY_MS);
+		expect(h.replays).toHaveLength(0);
+		expect(h.warmer.status).toMatchObject({ state: "inactive", reason: "3-hour idle safety limit reached" });
+	});
+
 	test("adopts the 1h tier the provider reports writing for a resolver-keyed request", async () => {
 		const h = harness();
 		// A rotating credential arrives as a resolver, so the schedule starts on the short tier.
@@ -483,9 +494,9 @@ describe("cache warmer lifecycle", () => {
 		nextWarmIn(h, LONG_DELAY_MS);
 		await advance(SHORT_DELAY_MS);
 		expect(h.replays).toHaveLength(0);
-		// A settled 1h run no longer idle-warms every 4.5 minutes.
+		// A settled 1h run waits for its own 54-minute refresh point, not the 4.5-minute short one.
 		h.warmer.onAgentSettled();
-		expect(h.warmer.status.reason).toBe("cache entry outlives the 30-minute idle window");
+		expect(h.warmer.status.nextWarmAt).toBe(Date.now() + LONG_DELAY_MS - SHORT_DELAY_MS);
 	});
 
 	describe("Factory Droid tiers", () => {

@@ -508,6 +508,7 @@ describe("persisted subagent revival", () => {
 		const options = created.options;
 		expect(options).toMatchObject({
 			restrictToolNames: true,
+			cacheWarming: "streaming",
 			enableMCP: false,
 			enableLsp: false,
 			enableIrc: false,

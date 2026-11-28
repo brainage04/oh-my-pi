@@ -1394,7 +1394,7 @@ export const cfgProvidersCacheRetention = register({
 				value: "long",
 				label: "Long (1h+)",
 				description:
-					"Longer TTL where supported (Anthropic/Bedrock 1h, OpenAI GPT-5.6+ Responses 12h); pricier writes, only warmed during active runs",
+					"Longer TTL where supported (Anthropic/Bedrock 1h, OpenAI GPT-5.6+ Responses 12h); pricier writes, warmed during active runs and, for 1h entries, for 3 hours of idle",
 			},
 			{ value: "none", label: "Off", description: "Disable prompt caching and cache-affinity routing" },
 		],
@@ -1423,7 +1423,7 @@ export const cfgProvidersCacheWarming = register({
 				value: "idle",
 				label: "Idle",
 				description:
-					"Also refresh 5-minute entries between runs while the expected savings stay above the cost floor",
+					"Also refresh entries between runs (5-minute entries for 30 minutes, 1-hour entries for 3 hours) while the expected savings stay above the cost floor",
 			},
 		],
 	},
