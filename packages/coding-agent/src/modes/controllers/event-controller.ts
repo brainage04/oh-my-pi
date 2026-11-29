@@ -75,6 +75,7 @@ import { displaceableBy } from "../utils/displaceable";
 import { TurnUsageTally, turnElapsedMs } from "../view-model/overlays/usage-row";
 import { isWarpCliAgentProtocolActive } from "../warp-events";
 import { ComposerPredictionController } from "./composer-prediction-controller";
+import { DispatchStallWatch } from "./dispatch-stall-watch";
 import { recapBlock, usageRowBlock } from "./event-blocks";
 import { StreamingRevealController } from "./streaming-reveal";
 import { streamingStringKeysForTool, ToolArgsRevealController } from "./tool-args-reveal";
@@ -477,6 +478,7 @@ export class EventController {
 	#dispatchTail: Promise<void> = Promise.resolve();
 	/** Whether a chained run is currently in flight (awaiting its own awaits). */
 	#dispatchInFlight = false;
+	readonly #dispatchStall: DispatchStallWatch;
 	#dispatchGeneration = 0;
 	/** The reply view a sent request holds until its assistant `message_start` adopts it (see #presentPendingReply). */
 	#pendingReply: AssistantView | undefined;
@@ -488,7 +490,11 @@ export class EventController {
 	#vocalizedMessageUpdates = new WeakSet<object>();
 	static readonly #MESSAGE_UPDATE_COALESCE_MS = 33;
 
-	constructor(private ctx: InteractiveModeContext) {
+	constructor(
+		private ctx: InteractiveModeContext,
+		dispatchStall = new DispatchStallWatch(),
+	) {
+		this.#dispatchStall = dispatchStall;
 		// Enhanced speech (`speech.enhanced`) rewrites blocks through the
 		// tiny/smol role with this session's registry and credentials; the
 		// vocalizer falls back to mechanical cleanup when unset. Tolerates
@@ -1504,7 +1510,7 @@ export class EventController {
 		await this.runSerialized(async () => {
 			if (subscription && !subscription.live) return;
 			await this.handleEvent(event);
-		});
+		}, event.type);
 	}
 
 	/**
@@ -1513,8 +1519,8 @@ export class EventController {
 	 * viewed session changes: a caller that queues across that change must skip
 	 * the stale work itself.
 	 */
-	async runSerialized(run: () => Promise<void>): Promise<void> {
-		await this.#runSerialized(async () => {
+	async runSerialized(run: () => Promise<void>, label = "external"): Promise<void> {
+		await this.#runSerialized(label, async () => {
 			await this.#flushPendingMessageUpdate();
 			await run();
 		});
@@ -1535,41 +1541,47 @@ export class EventController {
 	 * fire-and-forget emit) and the next event starts a fresh chain link
 	 * instead of being dropped.
 	 */
-	async #runSerialized(run: () => Promise<void>): Promise<void> {
+	async #runSerialized(label: string, run: () => Promise<void>): Promise<void> {
 		if (this.#dispatchInFlight) {
 			// Queue behind the CURRENT tail: the next run starts only after
 			// the previous one settles. Each waiter gets its own link, so a
 			// burst cannot fan out from the same shared await.
+			this.#dispatchStall.enqueue(label);
+			let id = 0;
 			const link = this.#dispatchTail.then(
-				() => run(),
-				() => run(),
+				() => {
+					id = this.#dispatchStall.begin(label, true);
+					return run();
+				},
+				() => {
+					id = this.#dispatchStall.begin(label, true);
+					return run();
+				},
 			);
 			this.#dispatchTail = link;
 			void link.then(
-				() => {
-					// Only the tail owner clears the flag: a later chained
-					// link clears it when it settles as the tail.
-					if (this.#dispatchTail === link) this.#dispatchInFlight = false;
-				},
-				() => {
-					if (this.#dispatchTail === link) this.#dispatchInFlight = false;
-				},
+				() => this.#linkSettled(link, id),
+				() => this.#linkSettled(link, id),
 			);
 			await link;
 			return;
 		}
 		this.#dispatchInFlight = true;
+		const id = this.#dispatchStall.begin(label, false);
 		const link = run();
 		this.#dispatchTail = link;
 		void link.then(
-			() => {
-				if (this.#dispatchTail === link) this.#dispatchInFlight = false;
-			},
-			() => {
-				if (this.#dispatchTail === link) this.#dispatchInFlight = false;
-			},
+			() => this.#linkSettled(link, id),
+			() => this.#linkSettled(link, id),
 		);
 		await link;
+	}
+
+	#linkSettled(link: Promise<void>, id: number): void {
+		this.#dispatchStall.end(id);
+		// Only the tail owner clears the flag: a later chained link clears it
+		// when it settles as the tail.
+		if (this.#dispatchTail === link) this.#dispatchInFlight = false;
 	}
 
 	/**
@@ -1593,7 +1605,7 @@ export class EventController {
 			// Runs inside the serialized dispatch chain so a message_end /
 			// agent_end landing mid-window cannot overtake this flush (issue
 			// #7443 follow-up).
-			void this.#runSerialized(async () => {
+			void this.#runSerialized("message_update", async () => {
 				await this.#flushPendingMessageUpdate();
 			}).catch(err => {
 				logger.warn("Message update flush rejected", {

@@ -22,6 +22,8 @@
  * click, a toggle or an `edit`) may overdraw them by {@link INPUT_OVERDRAFT},
  * and frames unanswered for {@link INPUT_STALLED_ACK_MS} stop counting against
  * it, so typing and clicks stay live while the terminal is slow to acknowledge.
+ * Transcript changes (or unsent batches) that wait {@link UNSENT_FRAME_MS} with no frame sent log
+ * one debug line per quiet stretch, with the credit and pending-ops state.
  *
  * Events: the terminal's UI events become {@link UiEvent}s delivered to the
  * node they name and bubbled to the nearest handler; keys and pastes the
@@ -51,6 +53,11 @@ export const STALLED_ACK_MS = 5000;
 export const INPUT_OVERDRAFT = 2;
 /** How long an unacknowledged frame counts against a frame echoing user input. */
 export const INPUT_STALLED_ACK_MS = 250;
+/**
+ * How long transcript changes may wait with no frame sent before a debug line says so. It is
+ * twice {@link STALLED_ACK_MS}, so the credit reset's own wait does not trigger it.
+ */
+export const UNSENT_FRAME_MS = 10_000;
 
 // APC chunking is separate: Tern still applies and draws each reassembled frame as one unit.
 const MAX_FRAME_BYTES = 24 * 1024 * 1024;
@@ -185,6 +192,9 @@ export class NativeBackend {
 	#resyncAt = Number.NEGATIVE_INFINITY;
 	#cancelResync: (() => void) | undefined;
 	#stallResets = 0;
+	#cancelUnsentCheck: (() => void) | undefined;
+	#lastFrameAt = 0;
+	#unsentLogged = false;
 	/** Unsent changes echo user input (the next frame may overdraw the credits). */
 	#inputPending = false;
 	/** Input is being routed: whatever it changes is an echo. */
@@ -232,12 +242,14 @@ export class NativeBackend {
 		if (!adopt) this.#reconciler?.reset();
 		this.#connection = connection;
 		this.#clock = this.#options.clock ?? connection.clock;
+		this.#lastFrameAt = this.#clock.now();
 		this.#reconciler ??= new Reconciler(
 			this.#surface,
 			this.id,
 			{ cols: connection.cols, rows: () => connection.driver.rows, hasFeature: name => connection.hasFeature(name) },
 			() => {
 				if (this.#echoing) this.#inputPending = true;
+				this.#watchUnsent();
 				this.requestFrame();
 			},
 		);
@@ -252,6 +264,7 @@ export class NativeBackend {
 		);
 		this.#open(adopt);
 		this.flush();
+		this.#watchUnsent();
 	}
 
 	/**
@@ -314,11 +327,58 @@ export class NativeBackend {
 		this.#cancelFrame = undefined;
 		this.#cancelStall?.();
 		this.#cancelStall = undefined;
+		this.#cancelUnsentCheck?.();
+		this.#cancelUnsentCheck = undefined;
+		this.#unsentLogged = false;
 		this.#unacked = [];
 		this.#stalledSince = undefined;
 		this.#stallResets = 0;
 		this.#cancelResync?.();
 		this.#cancelResync = undefined;
+	}
+
+	/**
+	 * Arm the one check that reports transcript changes left unsent for
+	 * {@link UNSENT_FRAME_MS}. Called on every change, so the armed case is one compare.
+	 */
+	#watchUnsent(): void {
+		if (this.#cancelUnsentCheck) return;
+		this.#armUnsentCheck(UNSENT_FRAME_MS);
+	}
+
+	#armUnsentCheck(ms: number): void {
+		this.#cancelUnsentCheck = this.#clock!.setTimeout(() => this.#checkUnsent(), ms);
+	}
+
+	#checkUnsent(): void {
+		this.#cancelUnsentCheck = undefined;
+		const reconciler = this.#reconciler;
+		if (!this.#running || !reconciler || (!this.#pending && !reconciler.mainDirty)) return;
+		const now = this.#clock!.now();
+		const quietMs = now - this.#lastFrameAt;
+		if (quietMs < UNSENT_FRAME_MS) {
+			this.#armUnsentCheck(UNSENT_FRAME_MS - quietMs);
+			return;
+		}
+		if (this.#unsentLogged) return;
+		this.#unsentLogged = true;
+		const connection = this.#connection!;
+		logger.debug("TSP: transcript changes unsent", {
+			sf: this.id,
+			quietMs: Math.round(quietMs),
+			pendingOps: this.#pending ? this.#pending.ops.length - this.#pending.start : 0,
+			mainDirty: reconciler.mainDirty,
+			unacked: this.#unacked.length,
+			oldestUnackedMs: this.#unacked.length > 0 ? Math.round(now - this.#unacked[0]!.sentAt) : 0,
+			credits: connection.credits,
+			visible: connection.visible.peek(),
+			active: this.#options.active?.() !== false,
+			surfaceState: this.#surfaceState,
+			frameScheduled: this.#cancelFrame !== undefined,
+			stallTimerArmed: this.#cancelStall !== undefined,
+			inputPending: this.#inputPending,
+			stalledAckSince: this.#stalledSince === undefined ? null : Math.round(now - this.#stalledSince),
+		});
 	}
 
 	#open(adopt: boolean): void {
@@ -374,6 +434,7 @@ export class NativeBackend {
 		this.#reconciler!.reset();
 		this.#open(false);
 		this.flush();
+		this.#watchUnsent();
 	}
 
 	#isCurrentFrame(s: number): boolean {
@@ -443,7 +504,10 @@ export class NativeBackend {
 		pending.start = end;
 		if (end === ops.length) this.#pending = undefined;
 		// Account for the frame before writing: an ack can arrive on the write stack.
-		this.#unacked.push({ s, sentAt: this.#clock!.now() });
+		const sentAt = this.#clock!.now();
+		this.#unacked.push({ s, sentAt });
+		this.#lastFrameAt = sentAt;
+		this.#unsentLogged = false;
 		// Slice before sending: an eviction handled on the write stack compacts `ops`.
 		const onFrame = this.#options.onFrame;
 		const sent = onFrame ? ops.slice(start, end) : undefined;
