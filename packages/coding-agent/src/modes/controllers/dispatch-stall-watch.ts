@@ -46,7 +46,6 @@ export class DispatchStallWatch {
 		this.#queued.push(label);
 	}
 
-	/** Start a link; `queued` when it was {@link enqueue}d first. Returns the id to pass to {@link end}. */
 	begin(label: string, queued: boolean): number {
 		if (queued) this.#queued.shift();
 		const id = ++this.#nextId;
