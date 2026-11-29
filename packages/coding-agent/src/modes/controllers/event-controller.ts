@@ -431,7 +431,6 @@ export class EventController {
 	#dispatchTail: Promise<void> = Promise.resolve();
 	/** Whether a chained run is currently in flight (awaiting its own awaits). */
 	#dispatchInFlight = false;
-	/** Reports a link that stays in flight too long; see {@link DispatchStallWatch}. */
 	readonly #dispatchStall: DispatchStallWatch;
 	#dispatchGeneration = 0;
 	// Deltas already fed to speech at arrival by the coalescer. `#handleMessageUpdate`
