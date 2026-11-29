@@ -34,14 +34,7 @@ export class DispatchStallWatch {
 			this.#arm(this.#thresholdMs - inFlightMs);
 			return;
 		}
-		if (this.#reportedId === this.#activeId) return;
-		this.#reportedId = this.#activeId;
-		logger.warn("TUI dispatch link stalled", {
-			link: this.#activeLabel,
-			inFlightMs: Math.round(inFlightMs),
-			queued: this.#queued.length,
-			queuedLinks: this.#queued.slice(0, MAX_QUEUED_LINKS_NAMED),
-		});
+		this.#report(inFlightMs);
 	};
 
 	constructor(clock: NativeClock = SYSTEM_CLOCK, thresholdMs: number = DISPATCH_LINK_STALL_MS) {
@@ -49,12 +42,11 @@ export class DispatchStallWatch {
 		this.#thresholdMs = thresholdMs;
 	}
 
-	/** A link waits behind the one in flight. */
 	enqueue(label: string): void {
 		this.#queued.push(label);
 	}
 
-	/** A link starts running; `queued` when it was {@link enqueue}d first. Returns the id to pass to {@link end}. */
+	/** Start a link; `queued` when it was {@link enqueue}d first. Returns the id to pass to {@link end}. */
 	begin(label: string, queued: boolean): number {
 		if (queued) this.#queued.shift();
 		const id = ++this.#nextId;
@@ -65,9 +57,26 @@ export class DispatchStallWatch {
 		return id;
 	}
 
-	/** The link `id` settled. */
+	/**
+	 * The link `id` settled. A link that blocked the loop past the threshold settles before its
+	 * overdue timer can run, so it is reported here when the timer has not.
+	 */
 	end(id: number): void {
-		if (this.#activeId === id) this.#activeId = 0;
+		if (this.#activeId !== id) return;
+		const inFlightMs = this.#clock.now() - this.#activeSince;
+		if (inFlightMs >= this.#thresholdMs) this.#report(inFlightMs);
+		this.#activeId = 0;
+	}
+
+	#report(inFlightMs: number): void {
+		if (this.#reportedId === this.#activeId) return;
+		this.#reportedId = this.#activeId;
+		logger.warn("TUI dispatch link stalled", {
+			link: this.#activeLabel,
+			inFlightMs: Math.round(inFlightMs),
+			queued: this.#queued.length,
+			queuedLinks: this.#queued.slice(0, MAX_QUEUED_LINKS_NAMED),
+		});
 	}
 
 	#arm(ms: number): void {

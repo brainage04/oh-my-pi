@@ -79,6 +79,32 @@ describe("DispatchStallWatch", () => {
 		expect(stallWarnings(warn)).toHaveLength(0);
 	});
 
+	it("reports a link that settles after blocking past the threshold, before its timer ran", () => {
+		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+		let now = 0;
+		let fire: (() => void) | undefined;
+		const watch = new DispatchStallWatch({
+			now: () => now,
+			setTimeout: fn => {
+				fire = fn;
+				return () => {};
+			},
+		});
+		const id = watch.begin("tool_execution_end", false);
+		watch.enqueue("agent_end");
+		now = DISPATCH_LINK_STALL_MS + 2000;
+		watch.end(id);
+		expect(stallWarnings(warn)).toHaveLength(1);
+		expect(stallWarnings(warn)[0]![1]).toEqual({
+			link: "tool_execution_end",
+			inFlightMs: DISPATCH_LINK_STALL_MS + 2000,
+			queued: 1,
+			queuedLinks: ["agent_end"],
+		});
+		fire?.();
+		expect(stallWarnings(warn)).toHaveLength(1);
+	});
+
 	it("catches a link that starts late in a window the timer armed for an earlier link", () => {
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		const clock = new ManualClock();
@@ -127,6 +153,32 @@ describe("EventController dispatch chain", () => {
 		release.resolve();
 		await Promise.all([stuck, second, third]);
 		expect(order).toEqual(["stuck", "second", "third"]);
+		clock.advance(DISPATCH_LINK_STALL_MS * 4);
+		expect(stallWarnings(warn)).toHaveLength(1);
+	});
+
+	it("names the next link when the one before it rejected", async () => {
+		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+		const clock = new ManualClock();
+		const controller = new EventController(createInteractiveModeContext(), new DispatchStallWatch(clock));
+		const release = Promise.withResolvers<void>();
+
+		const failed = controller.runSerialized(async () => {
+			throw new Error("boom");
+		}, "tool_execution_end");
+		const stuck = controller.runSerialized(async () => {
+			await release.promise;
+		}, "message_end");
+		const last = controller.runSerialized(async () => {}, "agent_end");
+		await expect(failed).rejects.toThrow("boom");
+		for (let i = 0; i < 12; i++) await Promise.resolve();
+
+		clock.advance(DISPATCH_LINK_STALL_MS);
+		expect(stallWarnings(warn)).toHaveLength(1);
+		expect(stallWarnings(warn)[0]![1]).toMatchObject({ link: "message_end", queued: 1, queuedLinks: ["agent_end"] });
+
+		release.resolve();
+		await Promise.all([stuck, last]);
 		clock.advance(DISPATCH_LINK_STALL_MS * 4);
 		expect(stallWarnings(warn)).toHaveLength(1);
 	});

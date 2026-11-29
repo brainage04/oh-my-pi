@@ -1238,6 +1238,36 @@ describe("native unsent transcript diagnostic", () => {
 		}
 	});
 
+	it("reports a surface that starts inactive, before any change arrives", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			const h = await mount(() => ({ main: <text>transcript</text> }), {}, { active: () => false });
+			h.clock.advance(UNSENT_FRAME_MS - 1);
+			expect(unsentLines(debug)).toHaveLength(0);
+			h.clock.advance(1);
+			expect(unsentLines(debug)).toHaveLength(1);
+			expect(unsentLines(debug)[0]![1]).toMatchObject({ mainDirty: true, active: false });
+		} finally {
+			debug.mockRestore();
+		}
+	});
+
+	it("reports a surface reopened while inactive, whose reset transcript never changes again", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			let active = true;
+			const h = await mount(() => ({ main: <text>transcript</text> }), {}, { active: () => active });
+			active = false;
+			h.tern.event({ ev: "gone", ids: ["s:t"] });
+			h.settle();
+			h.clock.advance(UNSENT_FRAME_MS);
+			expect(unsentLines(debug)).toHaveLength(1);
+			expect(unsentLines(debug)[0]![1]).toMatchObject({ mainDirty: true, active: false });
+		} finally {
+			debug.mockRestore();
+		}
+	});
+
 	it("ignores dock changes that wait, which are not transcript", async () => {
 		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
 		try {
