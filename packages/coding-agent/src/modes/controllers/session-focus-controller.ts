@@ -188,11 +188,11 @@ export class SessionFocusController {
 	invalidatePendingFocus(): void {
 		this.#focusRequestSeq++;
 	}
-	#runSerialized(generation: number, run: () => Promise<void>): Promise<void> {
+	#runSerialized(label: string, generation: number, run: () => Promise<void>): Promise<void> {
 		return this.ctx.eventController.runSerialized(async () => {
 			if (generation !== this.#attachGeneration) return;
 			await run();
-		});
+		}, label);
 	}
 
 	#onRegistryEvent(event: RegistryEvent): void {
@@ -232,7 +232,7 @@ export class SessionFocusController {
 			this.ctx.unsubscribe = target.subscribe(event => {
 				const arrival = ++arrivals;
 				const streamMessage = target.agent.state.streamMessage;
-				return this.#runSerialized(generation, async () => {
+				return this.#runSerialized(event.type, generation, async () => {
 					if (shown?.(event, arrival)) return;
 					if (event.type === "message_start" && event.message.role === "assistant") {
 						assistantStreamSynced = true;
@@ -263,7 +263,7 @@ export class SessionFocusController {
 				});
 			});
 			let restored: Promise<void> | undefined;
-			await this.#runSerialized(generation, async () => {
+			await this.#runSerialized("focus-rebuild", generation, async () => {
 				const rebuilt = await this.#rebuild(target, generation, () => arrivals, restoreAssistant);
 				shown = rebuilt?.shown;
 				restored = rebuilt?.restored;
@@ -359,7 +359,7 @@ export class SessionFocusController {
 		const liveRead = arrivals();
 		const live = target.agent.state.streamMessage;
 		const running = target.activeToolExecutionUpdates();
-		const restored = this.#runSerialized(generation, async () => {
+		const restored = this.#runSerialized("focus-restore-running-tools", generation, async () => {
 			if (live?.role === "assistant") await restoreAssistant(live);
 			for (const event of running) {
 				if (generation !== this.#attachGeneration) return;
