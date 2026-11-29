@@ -60,7 +60,7 @@ export async function restoreSession(session: AgentSession, options: RestoreOpti
 /**
  * Statuses a delivered `async-result` can carry when the run ended. `cancelled`
  * is absent because a cancelled job never delivers one
- * (`job-manager.ts:656-673` sets its result text and returns, and the catch arm
+ * (`job-manager.ts:667-683` sets its result text and returns, and the catch arm
  * enqueues only when the status is not `cancelled`), so no journal holds it.
  */
 const TERMINAL_JOB_STATUSES: Readonly<Record<string, true>> = { completed: true, failed: true };
@@ -85,9 +85,9 @@ function jobStatusOf(job: unknown): { agentId?: string; terminal: boolean } | un
  * A child whose process died without recording an exit (a reboot, a SIGKILL, a
  * power loss) leaves a transcript that still ends mid-turn, so
  * {@link hasRestorableTurn} reads it as interrupted. A clean dispose is not that
- * case: parking a kept-alive subagent disposes it (`agent-lifecycle.ts:449`),
- * which appends a `session_exit` of kind `normal` (`agent-session.ts:7285`,
- * `:4283-4284`), and `hasRestorableTurn` refuses that (`exit-diagnostics.ts:249`).
+ * case: parking a kept-alive subagent disposes it (`agent-lifecycle.ts:462`),
+ * which appends a `session_exit` of kind `normal` (`agent-session.ts:4325-4327`,
+ * `:7336`), and `hasRestorableTurn` refuses that (`exit-diagnostics.ts:249`).
  * The parent's delivery is the only record that such a run ended. A child that
  * woke again afterward has a newer transcript entry, and {@link restoreSubagents}
  * keeps restoring it.
