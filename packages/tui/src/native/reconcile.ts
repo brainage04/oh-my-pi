@@ -260,7 +260,6 @@ export class Reconciler {
 		return this.#focusDirty || this.#missingRegions.length > 0;
 	}
 
-	/** Whether the transcript (`main`) has changes a frame would send. */
 	get mainDirty(): boolean {
 		return this.#main.dirty || this.#main.childDirty;
 	}

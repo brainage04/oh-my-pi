@@ -49,8 +49,7 @@ export const INPUT_OVERDRAFT = 2;
 export const INPUT_STALLED_ACK_MS = 250;
 /**
  * How long transcript changes may wait with no frame sent before a debug line says so. It is
- * twice {@link STALLED_ACK_MS}: a terminal that never acknowledges holds frames back that long
- * before the credits reset.
+ * twice {@link STALLED_ACK_MS}, so the credit reset's own wait does not trigger it.
  */
 export const UNSENT_FRAME_MS = 10_000;
 
@@ -181,9 +180,7 @@ export class NativeBackend {
 	#stalledSince: number | undefined;
 	#stallResets = 0;
 	#cancelUnsentCheck: (() => void) | undefined;
-	/** When the last frame went out, on {@link #clock}. */
 	#lastFrameAt = 0;
-	/** The current quiet stretch was already reported. */
 	#unsentLogged = false;
 	/** Unsent changes echo user input (the next frame may overdraw the credits). */
 	#inputPending = false;
@@ -247,6 +244,7 @@ export class NativeBackend {
 		);
 		this.#open(adopt);
 		this.flush();
+		this.#watchUnsent();
 	}
 
 	/**
@@ -379,6 +377,7 @@ export class NativeBackend {
 		this.#reconciler!.reset();
 		this.#open(false);
 		this.flush();
+		this.#watchUnsent();
 	}
 
 	#isCurrentFrame(s: number): boolean {
