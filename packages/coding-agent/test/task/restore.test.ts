@@ -399,8 +399,8 @@ describe("restoreSession (omp --restore)", () => {
 		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
 		const mainFile = main.getSessionFile();
 		if (!mainFile) throw new Error("Expected a persisted session file");
-		// Both children stop mid-turn, as a parked subagent's transcript does: its
-		// process was disposed without appending the final message.
+		// Both children stop mid-turn, as the transcript of a process that died without
+		// recording an exit does.
 		setSystemTime(new Date("2026-10-13T00:01:00Z"));
 		await writeSubagent(mainFile, cwd, "Finished", cutOff, "scout");
 		await writeSubagent(mainFile, cwd, "Cut", cutOff, "scout");
