@@ -50,6 +50,11 @@ const finished: Message[] = [
 	assistant({ content: [{ type: "text", text: "all done" }] }),
 ];
 
+/** Entry timestamps have millisecond resolution: waiting this long puts the next entry strictly later. */
+const CLOCK_TICK_MS = 5;
+/** How long before a transcript was written an earlier run of that child ended. */
+const EARLIER_RUN_AGO_MS = 60_000;
+
 /** Writes subagent `id`'s transcript under the main session `mainFile`, with its spawn contract. */
 async function writeSubagent(
 	mainFile: string,
@@ -57,6 +62,7 @@ async function writeSubagent(
 	id: string,
 	messages: Message[],
 	agent?: string,
+	afterMessages?: (manager: SessionManager) => void | Promise<void>,
 ): Promise<string> {
 	const file = path.join(mainFile.slice(0, -6), `${id}.jsonl`);
 	const manager = await SessionManager.open(file, undefined, undefined, {
@@ -66,12 +72,13 @@ async function writeSubagent(
 	});
 	manager.appendSessionInit({ systemPrompt: ["sub prompt"], task: `${id} task`, tools: ["read", "yield"], agent });
 	for (const message of messages) manager.appendMessage(message);
+	await afterMessages?.(manager);
 	await manager.close();
 	return file;
 }
 
 describe("restoreSession (omp --restore)", () => {
-	const ids = ["Cut", "Done", "Killed", "Woken", "Ended"];
+	const ids = ["Cut", "Done", "Killed", "Woken", "Ended", "Advised"];
 	let tempDir: TempDir | undefined;
 	let manager: AsyncJobManager | undefined;
 
@@ -189,7 +196,7 @@ describe("restoreSession (omp --restore)", () => {
 		await manager.getJob("Cut")!.promise;
 	});
 
-	it("takes the job's end time, not the delivery's, as the moment a run ended", async () => {
+	it("restores a child with a message newer than its job's end time, not one with only a later note or delivery", async () => {
 		tempDir = TempDir.createSync("@pi-restore-endedat-");
 		const cwd = tempDir.path();
 		const main = SessionManager.create(cwd, path.join(cwd, "sessions"));
@@ -199,14 +206,33 @@ describe("restoreSession (omp --restore)", () => {
 		await writeSubagent(mainFile, cwd, "Woken", cutOff, "scout");
 		await writeSubagent(mainFile, cwd, "Ended", cutOff, "scout");
 		const afterChildren = Date.now();
+		// "Advised" ended, then a slow advisor's note was preserved in its transcript, which starts no run.
+		let advisedEndedAt = 0;
+		await writeSubagent(mainFile, cwd, "Advised", cutOff, "scout", async child => {
+			await Bun.sleep(CLOCK_TICK_MS);
+			advisedEndedAt = Date.now();
+			await Bun.sleep(CLOCK_TICK_MS);
+			child.appendCustomMessageEntry("advisor-note", "late advice", true);
+		});
 		// "Woken" ran again after the run whose result is delivered here: that run ended before its newest
 		// entry. The parent was busy, so the delivery itself is newer than both transcripts. "Ended" ran
 		// last: its job settled after its newest entry.
 		main.appendCustomMessageEntry("async-result", "Background job Woken has completed.", true, {
-			jobs: [{ jobId: "Woken", type: "task", status: "completed", agentId: "Woken", endedAt: afterChildren - 60_000 }],
+			jobs: [
+				{
+					jobId: "Woken",
+					type: "task",
+					status: "completed",
+					agentId: "Woken",
+					endedAt: afterChildren - EARLIER_RUN_AGO_MS,
+				},
+			],
 		});
 		main.appendCustomMessageEntry("async-result", "Background job Ended has completed.", true, {
 			jobs: [{ jobId: "Ended", type: "task", status: "completed", agentId: "Ended", endedAt: afterChildren }],
+		});
+		main.appendCustomMessageEntry("async-result", "Background job Advised has completed.", true, {
+			jobs: [{ jobId: "Advised", type: "task", status: "completed", agentId: "Advised", endedAt: advisedEndedAt }],
 		});
 		await main.close();
 
