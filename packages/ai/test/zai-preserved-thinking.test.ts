@@ -37,6 +37,17 @@ describe("GLM preserved thinking on Z.ai hosts", () => {
 		expect(requestThinking(model, { reasoning: "high" })).toEqual({ type: "enabled", clear_thinking: false });
 	});
 
+	it("sends clear_thinking: false for a local alias whose wire model is GLM 4.7", () => {
+		const model = zaiFormatModel({
+			provider: "zai",
+			baseUrl: "https://api.z.ai/api/paas/v4",
+			id: "review-alias",
+			requestModelId: "glm-4.7",
+		});
+		expect(model.identity.class).toBe("glm");
+		expect(requestThinking(model, { reasoning: "high" })).toEqual({ type: "enabled", clear_thinking: false });
+	});
+
 	it("sends clear_thinking: false to the bundled Z.ai coding endpoint model", () => {
 		const model = getBundledModel("zai", "glm-5.3-flash") as Model<"openai-completions">;
 		expect(model.api).toBe("openai-completions");
