@@ -498,8 +498,8 @@ a revived agent's turn the lifecycle teardown disposes.
    mid-turn, so the transcript alone cannot say whether the run was cut off. The
    parent's `async-result` delivery carries the job's terminal status (`completed`
    or `failed`, and a cancelled job delivers none) and the time the job ended, and
-   a child that added no conversation message after that time is not relaunched.
-   A child that woke again afterwards has a newer message and is restored, even when the
+   a child that wrote nothing after that time is not relaunched. A child that woke
+   again afterwards has a newer transcript entry and is restored, even when the
    delivery of the earlier run was queued behind a busy parent and landed later.
    A delivery written before it carried the end time stands for it by its own
    timestamp.

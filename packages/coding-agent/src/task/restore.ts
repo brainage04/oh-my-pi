@@ -96,7 +96,7 @@ function jobStatusOf(job: unknown): { agentId?: string; terminal: boolean; ended
  * which appends a `session_exit` of kind `normal` (`agent-session.ts:4325-4327`,
  * `:7336`), and `hasRestorableTurn` refuses that (`exit-diagnostics.ts:249`).
  * The parent's delivery is the only record that such a run ended. A child that
- * woke again afterward has a newer message, and {@link restoreSubagents}
+ * woke again afterward has a newer transcript entry, and {@link restoreSubagents}
  * keeps restoring it.
  *
  * A journal written before deliveries carried `status` and `agentId` cannot prove
@@ -122,16 +122,10 @@ function completedRunCutoffs(entries: readonly SessionEntry[]): Map<string, numb
 	return cutoffs;
 }
 
-/**
- * Timestamp of a transcript's last conversation message, in ms, or undefined when it
- * has none. Only a message shows a run went on: a preserved advisor note, a cache
- * usage row or an exit record can land after the job settled without one.
- */
-function lastMessageAt(entries: readonly SessionEntry[]): number | undefined {
+/** Timestamp of a transcript's last entry, in ms, or undefined when it has none. */
+function lastEntryAt(entries: readonly SessionEntry[]): number | undefined {
 	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type !== "message") continue;
-		const at = Date.parse(entry.timestamp);
+		const at = Date.parse(entries[index]!.timestamp);
 		if (Number.isFinite(at)) return at;
 	}
 	return undefined;
@@ -139,7 +133,7 @@ function lastMessageAt(entries: readonly SessionEntry[]): number | undefined {
 
 /**
  * Whether a subagent transcript's run ended before `cutoff`: the job settled with a
- * terminal result the parent delivered, and the child added no message after it.
+ * terminal result the parent delivered, and the child wrote nothing after it.
  */
 function runEndedBefore(lastAt: number | undefined, cutoff: number | undefined): boolean {
 	if (cutoff === undefined) return false;
@@ -178,7 +172,7 @@ async function restoreSubagents(session: AgentSession, options: RestoreOptions):
 	for (const key of keys) {
 		const sub = subSessions[key]!;
 		const id = sub.agentId;
-		if (runEndedBefore(lastMessageAt(sub.entries), cutoffsOf(sub.parent).get(id))) {
+		if (runEndedBefore(lastEntryAt(sub.entries), cutoffsOf(sub.parent).get(id))) {
 			logger.debug("Subagent run already ended; not restored", { id });
 			continue;
 		}
