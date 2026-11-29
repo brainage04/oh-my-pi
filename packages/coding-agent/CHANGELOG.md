@@ -99,6 +99,10 @@
 - On Linux, prompts no longer hang when `systemd-logind` doesn't respond ([#20307](https://github.com/can1357/oh-my-pi/issues/20307)).
 - Extension presenters now receive TTSR notices and todo reminders, and invalid `context` hook output is dropped and reported ([#20994](https://github.com/can1357/oh-my-pi/issues/20994), [#20910](https://github.com/can1357/oh-my-pi/issues/20910)).
 - Codex auto-reset no longer uses another Team member's reset ([#20619](https://github.com/can1357/oh-my-pi/issues/20619)).
+### Added
+
+- The log names a stuck TUI event handler: when one link of the session-event dispatch chain stays in flight for more than 5 seconds, omp writes one `TUI dispatch link stalled` warning with the event type, how long it has run and which events wait behind it.
+
 ### Fixed
 
 - A failed turn no longer rewrites the whole session file when it is dropped, so long sessions stop stalling and wearing the disk after provider errors.
