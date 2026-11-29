@@ -1,10 +1,9 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import {
 	createSurface,
 	For,
 	type JSXNode,
-	type KeyEvent,
 	type Reveal,
 	type ScrollRequest,
 	Show,
@@ -18,9 +17,16 @@ import {
 } from "@oh-my-pi/pi-tui";
 import { CONPTY_CHUNK_BYTES } from "@oh-my-pi/pi-tui/driver/output/sink";
 import { parseTspApc } from "@oh-my-pi/pi-tui/native/apc";
-import { NativeBackend, RESYNC_INTERVAL_MS } from "@oh-my-pi/pi-tui/native/backend";
+import {
+	NativeBackend,
+	type NativeBackendOptions,
+	RESYNC_INTERVAL_MS,
+	STALLED_ACK_MS,
+	UNSENT_FRAME_MS,
+} from "@oh-my-pi/pi-tui/native/backend";
 import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import { BLOB_REPLY_MS, TspConnection } from "@oh-my-pi/pi-tui/native/connection";
+import { logger } from "@oh-my-pi/pi-utils";
 import type { TspEvent, TspOp } from "@oh-my-pi/pi-wire";
 import { FakeTern, type FakeTernOptions, ManualClock, type ModelDocument, sha256 } from "./fake-tern";
 
@@ -60,7 +66,7 @@ afterEach(() => {
 async function mount(
 	template: () => SurfaceTemplate,
 	options: FakeTernOptions = {},
-	onKey?: (key: KeyEvent) => boolean,
+	backendOptions: Partial<NativeBackendOptions> = {},
 ): Promise<Harness> {
 	const tern = new FakeTern(options);
 	const clock = new ManualClock();
@@ -68,7 +74,7 @@ async function mount(
 	tern.pump();
 	const connection = (await pending)!;
 	const surface = createSurface(template);
-	const backend = new NativeBackend({ surface, id: "s:t", onKey });
+	const backend = new NativeBackend({ surface, id: "s:t", ...backendOptions });
 	let seen = 0;
 	const h: Harness = {
 		tern,
@@ -1149,6 +1155,109 @@ describe("native pacing and transport", () => {
 		expect(h.doc().shape("main")).toEqual([{ k: "text", p: { text: "kept" } }]);
 		// Only the live regions' frame, sent before the terminal said it lost the surface, was refused.
 		expect(h.tern.errors.splice(0)).toEqual(["frame for unopened surface s:t"]);
+	});
+});
+
+describe("native unsent transcript diagnostic", () => {
+	const UNSENT_MESSAGE = "TSP: transcript changes unsent";
+	const unsentLines = (spy: { mock: { calls: unknown[][] } }) =>
+		spy.mock.calls.filter(call => call[0] === UNSENT_MESSAGE);
+
+	it("logs one debug line per quiet stretch when transcript changes wait with no frame sent", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			const text = signal("a");
+			let active = true;
+			const h = await mount(() => ({ main: <text>{text}</text> }), {}, { active: () => active });
+			active = false;
+			text.set("b");
+			h.settle();
+			h.clock.advance(UNSENT_FRAME_MS - 1);
+			expect(unsentLines(debug)).toHaveLength(0);
+			h.clock.advance(1);
+			expect(unsentLines(debug)).toHaveLength(1);
+			expect(unsentLines(debug)[0]![1]).toMatchObject({
+				sf: "s:t",
+				mainDirty: true,
+				pendingOps: 0,
+				unacked: 0,
+				active: false,
+				visible: true,
+				surfaceState: "open",
+				frameScheduled: false,
+				inputPending: false,
+			});
+			h.clock.advance(UNSENT_FRAME_MS * 6);
+			expect(unsentLines(debug)).toHaveLength(1);
+
+			active = true;
+			h.backend.requestFrame();
+			h.settle();
+			expect(h.tern.doc("s:t").tree("main/0").p).toEqual({ text: "b" });
+			active = false;
+			text.set("c");
+			h.settle();
+			h.clock.advance(UNSENT_FRAME_MS);
+			expect(unsentLines(debug)).toHaveLength(2);
+		} finally {
+			debug.mockRestore();
+		}
+	});
+
+	it("stays quiet while frames keep going out", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			const text = signal("0");
+			const h = await mount(() => ({ main: <text>{text}</text> }));
+			for (let i = 1; i <= 40; i++) {
+				text.set(String(i));
+				h.clock.advance(1000);
+				h.settle();
+			}
+			expect(unsentLines(debug)).toHaveLength(0);
+		} finally {
+			debug.mockRestore();
+		}
+	});
+
+	it("stays quiet when the credit reset sends the held frame within the window", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			const text = signal("a");
+			const h = await mount(() => ({ main: <text>{text}</text> }), { credits: 1, autoAck: false });
+			const sent = h.tern.frames.length;
+			text.set("ab");
+			h.settle();
+			expect(h.tern.frames.length).toBe(sent);
+			h.clock.advance(STALLED_ACK_MS);
+			expect(h.tern.frames.length).toBe(sent + 1);
+			h.clock.advance(UNSENT_FRAME_MS * 3);
+			expect(unsentLines(debug)).toHaveLength(0);
+		} finally {
+			debug.mockRestore();
+		}
+	});
+
+	it("ignores dock changes that wait, which are not transcript", async () => {
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		try {
+			const dockText = signal("a");
+			let active = true;
+			const h = await mount(
+				() => ({ main: <text>transcript</text>, dock: <text>{dockText}</text> }),
+				{},
+				{
+					active: () => active,
+				},
+			);
+			active = false;
+			dockText.set("b");
+			h.settle();
+			h.clock.advance(UNSENT_FRAME_MS * 3);
+			expect(unsentLines(debug)).toHaveLength(0);
+		} finally {
+			debug.mockRestore();
+		}
 	});
 });
 
