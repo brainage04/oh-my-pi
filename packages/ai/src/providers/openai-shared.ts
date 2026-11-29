@@ -1,6 +1,5 @@
 import { toClinePassWireModelId } from "@oh-my-pi/pi-catalog/cline-pass-model-id";
 import { revisionAtLeast } from "@oh-my-pi/pi-catalog/compat/revision";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
 import type { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { toFirepassWireModelId, toFireworksWireModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
 import { modelMatchesHost } from "@oh-my-pi/pi-catalog/hosts";
@@ -1459,7 +1458,7 @@ function isZaiReasoningEffortDialect(_model: Model<"openai-completions">, compat
 function keepsZaiPreservedThinking(model: Model<"openai-completions">, compat: ResolvedOpenAICompat): boolean {
 	if (compat.thinkingFormat !== "zai") return false;
 	if (!modelMatchesHost(model, "zai") && !modelMatchesHost(model, "zhipu")) return false;
-	const identity = classifyModel(model.provider, model.id, { lenient: true });
+	const { identity } = model;
 	return identity.class === "glm" && revisionAtLeast(identity.revision, "4.7");
 }
 
