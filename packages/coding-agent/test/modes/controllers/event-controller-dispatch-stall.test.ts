@@ -16,6 +16,9 @@ import { initTheme } from "../../../src/ui/theme/service";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 
 const STALL_MESSAGE = "TUI dispatch link stalled";
+const LATE_SETTLE_OVERRUN_MS = 2000;
+/** Microtask turns that let a settled link start the one queued behind it. */
+const CHAIN_DRAIN_TURNS = 12;
 
 function stallWarnings(spy: { mock: { calls: unknown[][] } }): unknown[][] {
 	return spy.mock.calls.filter(call => call[0] === STALL_MESSAGE);
@@ -92,12 +95,12 @@ describe("DispatchStallWatch", () => {
 		});
 		const id = watch.begin("tool_execution_end", false);
 		watch.enqueue("agent_end");
-		now = DISPATCH_LINK_STALL_MS + 2000;
+		now = DISPATCH_LINK_STALL_MS + LATE_SETTLE_OVERRUN_MS;
 		watch.end(id);
 		expect(stallWarnings(warn)).toHaveLength(1);
 		expect(stallWarnings(warn)[0]![1]).toEqual({
 			link: "tool_execution_end",
-			inFlightMs: DISPATCH_LINK_STALL_MS + 2000,
+			inFlightMs: DISPATCH_LINK_STALL_MS + LATE_SETTLE_OVERRUN_MS,
 			queued: 1,
 			queuedLinks: ["agent_end"],
 		});
@@ -140,7 +143,7 @@ describe("EventController dispatch chain", () => {
 		}, "agent_end");
 
 		clock.advance(DISPATCH_LINK_STALL_MS);
-		for (let i = 0; i < 12; i++) await Promise.resolve();
+		for (let i = 0; i < CHAIN_DRAIN_TURNS; i++) await Promise.resolve();
 		expect(order).toEqual(["stuck"]);
 		expect(stallWarnings(warn)).toHaveLength(1);
 		expect(stallWarnings(warn)[0]![1]).toEqual({
@@ -171,7 +174,7 @@ describe("EventController dispatch chain", () => {
 		}, "message_end");
 		const last = controller.runSerialized(async () => {}, "agent_end");
 		await expect(failed).rejects.toThrow("boom");
-		for (let i = 0; i < 12; i++) await Promise.resolve();
+		for (let i = 0; i < CHAIN_DRAIN_TURNS; i++) await Promise.resolve();
 
 		clock.advance(DISPATCH_LINK_STALL_MS);
 		expect(stallWarnings(warn)).toHaveLength(1);
