@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
+
 ## [19.3.0] - 2026-11-28
 
 ### Breaking Changes

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The log names a stuck TUI event handler: when one link of the session-event dispatch chain stays in flight for more than 5 seconds, omp writes one `TUI dispatch link stalled` warning with the event type, how long it has run and which events wait behind it.
+
 ### Fixed
 
 - A failed turn no longer rewrites the whole session file when it is dropped, so long sessions stop stalling and wearing the disk after provider errors.
