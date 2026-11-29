@@ -724,26 +724,6 @@ describe("AgentSession owner-routed async delivery", () => {
 		expect(message?.content).not.toContain("```json");
 	});
 
-	it("records when the job's run settled, not when the delivery was built", () => {
-		const endTime = Date.now() - 60_000;
-		const job: AsyncJob = {
-			id: "EndedProbe",
-			type: "task",
-			status: "completed",
-			startTime: endTime - 1000,
-			endTime,
-			label: "EndedProbe",
-			abortController: new AbortController(),
-			promise: Promise.resolve(),
-			resultText: "done",
-		};
-		const message = buildAsyncResultBatchMessage([
-			{ jobId: "EndedProbe", result: "done", job, durationMs: 1000, epoch: 0 },
-		]);
-		expect(message?.details?.jobs[0]?.endedAt).toBe(endTime);
-		expect(message?.timestamp).toBeGreaterThan(endTime);
-	});
-
 	it("advertises the agent:// URL using the task's agent id, not a disambiguated job id", () => {
 		// Regression: AsyncJobManager suffixes a requested job id when it
 		// collides with another live job (e.g. a task id reusing a vibe turn's

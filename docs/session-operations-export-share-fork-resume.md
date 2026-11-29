@@ -497,12 +497,9 @@ a revived agent's turn the lifecycle teardown disposes.
    (a reboot, a SIGKILL, a power loss) leaves a transcript that still ends
    mid-turn, so the transcript alone cannot say whether the run was cut off. The
    parent's `async-result` delivery carries the job's terminal status (`completed`
-   or `failed`, and a cancelled job delivers none) and the time the job ended, and
-   a child that wrote nothing after that time is not relaunched. A child that woke
-   again afterwards has a newer transcript entry and is restored, even when the
-   delivery of the earlier run was queued behind a busy parent and landed later.
-   A delivery written before it carried the end time stands for it by its own
-   timestamp.
+   or `failed`, and a cancelled job delivers none), and a child that wrote nothing
+   after that delivery is not relaunched. A child that woke again afterwards has a
+   newer transcript entry and is restored.
 2. **Then the session's own turn** (`AgentSession.restoreInterruptedTurn`). A turn
    cut off without a `session_exit` record (a crash, SIGKILL or power loss records
    none) is first closed the way exit recovery closes one whose exit was recorded:

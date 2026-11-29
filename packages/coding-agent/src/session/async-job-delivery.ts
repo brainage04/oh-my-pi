@@ -62,8 +62,6 @@ type AsyncResultJobDetails = {
 	agentId?: string;
 	label?: string;
 	durationMs?: number;
-	/** When the job's run settled (epoch ms). The delivery itself can be built later, behind a busy parent. */
-	endedAt?: number;
 	/** Source capture metadata belongs to this job, not to the enclosing delivery report. */
 	meta?: OutputMeta;
 	/** Full structured payload (source/mode/status/data/error), when the job used an output schema. */
@@ -211,7 +209,6 @@ export function buildAsyncResultBatchMessage(entries: AsyncResultEntry[]): Custo
 			headerLabel: headerLabel ? escapeHarnessTags(headerLabel) : undefined,
 			namedByCommand: command !== undefined,
 			durationMs: entry.durationMs,
-			endedAt: entry.job?.endTime,
 			meta: entry.job?.latestDetails?.meta,
 			structured,
 			structuredJson: structuredJson === undefined ? undefined : escapeHarnessTags(structuredJson),
@@ -231,7 +228,6 @@ export function buildAsyncResultBatchMessage(entries: AsyncResultEntry[]): Custo
 			agentId: job.agentId,
 			label: job.label,
 			durationMs: job.durationMs,
-			endedAt: job.endedAt,
 			...(job.meta ? { meta: job.meta } : {}),
 			...(job.structured ? { schema: job.structured } : {}),
 		})),

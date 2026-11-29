@@ -65,29 +65,22 @@ export async function restoreSession(session: AgentSession, options: RestoreOpti
  */
 const TERMINAL_JOB_STATUSES: Readonly<Record<string, true>> = { completed: true, failed: true };
 
-function jobStatusOf(job: unknown): { agentId?: string; terminal: boolean; endedAt?: number } | undefined {
+function jobStatusOf(job: unknown): { agentId?: string; terminal: boolean } | undefined {
 	if (typeof job !== "object" || job === null) return undefined;
-	const record = job as { agentId?: unknown; jobId?: unknown; status?: unknown; type?: unknown; endedAt?: unknown };
+	const record = job as { agentId?: unknown; jobId?: unknown; status?: unknown; type?: unknown };
 	// Only a task job's id names a subagent transcript. A background bash job's id
 	// is minted by the same manager, so a collision would otherwise read as a cutoff.
 	if (record.type !== "task") return undefined;
 	const agentId =
 		typeof record.agentId === "string" ? record.agentId : typeof record.jobId === "string" ? record.jobId : undefined;
 	if (agentId === undefined) return undefined;
-	return {
-		agentId,
-		terminal: typeof record.status === "string" && TERMINAL_JOB_STATUSES[record.status] === true,
-		endedAt: typeof record.endedAt === "number" && Number.isFinite(record.endedAt) ? record.endedAt : undefined,
-	};
+	return { agentId, terminal: typeof record.status === "string" && TERMINAL_JOB_STATUSES[record.status] === true };
 }
 
 /**
  * When each subagent's run last ended, from the parent journal's `async-result`
  * deliveries: a delivered `completed` or `failed` result is the parent's own
- * record that the run ended. The cutoff is the job's `endedAt`. A delivery waits
- * behind a busy parent, so its own timestamp can be newer than a later run of the
- * same child that the process died in; a journal written before deliveries carried
- * `endedAt` falls back to that timestamp.
+ * record that the run ended, written after the child's last transcript entry.
  *
  * A child whose process died without recording an exit (a reboot, a SIGKILL, a
  * power loss) leaves a transcript that still ends mid-turn, so
@@ -109,12 +102,11 @@ function completedRunCutoffs(entries: readonly SessionEntry[]): Map<string, numb
 		if (entry.type !== "custom_message" || entry.customType !== ASYNC_RESULT_MESSAGE_TYPE) continue;
 		const jobs = (entry.details as { jobs?: unknown } | undefined)?.jobs;
 		if (!Array.isArray(jobs)) continue;
-		const deliveredAt = Date.parse(entry.timestamp);
+		const at = Date.parse(entry.timestamp);
+		if (!Number.isFinite(at)) continue;
 		for (const job of jobs) {
 			const status = jobStatusOf(job);
 			if (!status?.terminal || status.agentId === undefined) continue;
-			const at = status.endedAt ?? deliveredAt;
-			if (!Number.isFinite(at)) continue;
 			const previous = cutoffs.get(status.agentId);
 			if (previous === undefined || at > previous) cutoffs.set(status.agentId, at);
 		}
@@ -132,8 +124,8 @@ function lastEntryAt(entries: readonly SessionEntry[]): number | undefined {
 }
 
 /**
- * Whether a subagent transcript's run ended before `cutoff`: the job settled with a
- * terminal result the parent delivered, and the child wrote nothing after it.
+ * Whether a subagent transcript's run ended before `cutoff`: the parent delivered
+ * the job's terminal result and the child wrote nothing after it.
  */
 function runEndedBefore(lastAt: number | undefined, cutoff: number | undefined): boolean {
 	if (cutoff === undefined) return false;

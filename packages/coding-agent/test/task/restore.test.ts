@@ -71,7 +71,7 @@ async function writeSubagent(
 }
 
 describe("restoreSession (omp --restore)", () => {
-	const ids = ["Cut", "Done", "Killed", "Woken", "Ended"];
+	const ids = ["Cut", "Done", "Killed"];
 	let tempDir: TempDir | undefined;
 	let manager: AsyncJobManager | undefined;
 
@@ -148,8 +148,8 @@ describe("restoreSession (omp --restore)", () => {
 		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
 		const mainFile = main.getSessionFile();
 		if (!mainFile) throw new Error("Expected a persisted session file");
-		// Both children stop mid-turn, as the transcript of a process that died without
-		// recording an exit does.
+		// Both children stop mid-turn, as a parked subagent's transcript does: its
+		// process was disposed without appending the final message.
 		await writeSubagent(mainFile, cwd, "Finished", cutOff, "scout");
 		await writeSubagent(mainFile, cwd, "Cut", cutOff, "scout");
 		// The parent's own journal records that Finished's run ended.
@@ -187,58 +187,6 @@ describe("restoreSession (omp --restore)", () => {
 		expect(followUp).toHaveBeenCalledTimes(1);
 		expect(followUp.mock.calls[0]![0]).toMatchObject({ id: "Cut" });
 		await manager.getJob("Cut")!.promise;
-	});
-
-	it("takes the job's end time, not the delivery's, as the moment a run ended", async () => {
-		tempDir = TempDir.createSync("@pi-restore-endedat-");
-		const cwd = tempDir.path();
-		const main = SessionManager.create(cwd, path.join(cwd, "sessions"));
-		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
-		const mainFile = main.getSessionFile();
-		if (!mainFile) throw new Error("Expected a persisted session file");
-		await writeSubagent(mainFile, cwd, "Woken", cutOff, "scout");
-		await writeSubagent(mainFile, cwd, "Ended", cutOff, "scout");
-		const afterChildren = Date.now();
-		// "Woken" ran again after the run whose result is delivered here: that run ended before its newest
-		// entry. The parent was busy, so the delivery itself is newer than both transcripts. "Ended" ran
-		// last: its job settled after its newest entry.
-		main.appendCustomMessageEntry("async-result", "Background job Woken has completed.", true, {
-			jobs: [{ jobId: "Woken", type: "task", status: "completed", agentId: "Woken", endedAt: afterChildren - 60_000 }],
-		});
-		main.appendCustomMessageEntry("async-result", "Background job Ended has completed.", true, {
-			jobs: [{ jobId: "Ended", type: "task", status: "completed", agentId: "Ended", endedAt: afterChildren }],
-		});
-		await main.close();
-
-		manager = new AsyncJobManager({});
-		const result: SingleResult = {
-			index: 0,
-			id: "Woken",
-			agent: "Woken",
-			agentSource: "user",
-			task: "Woken task",
-			exitCode: 0,
-			output: "finished after the restart",
-			stderr: "",
-			truncated: false,
-			durationMs: 5,
-			tokens: 0,
-			requests: 1,
-		};
-		const followUp = vi.spyOn(executorModule, "runSubagentFollowUpTurn").mockResolvedValue(result);
-		const session = {
-			sessionManager: { getSessionFile: () => mainFile, getEntries: () => main.getEntries() },
-			asyncJobManager: manager,
-			settings: Settings.isolated(),
-			restoreInterruptedTurn: vi.fn(async () => true),
-		} as unknown as AgentSession;
-
-		const outcome = await restoreSession(session);
-
-		expect(outcome.subagents).toEqual(["Woken"]);
-		expect(followUp).toHaveBeenCalledTimes(1);
-		expect(followUp.mock.calls[0]![0]).toMatchObject({ id: "Woken" });
-		await manager.getJob("Woken")!.promise;
 	});
 });
 describe("restoreSession with an older journal", () => {
