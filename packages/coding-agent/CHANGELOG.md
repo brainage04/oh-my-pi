@@ -727,6 +727,7 @@
 - GLM 4.7 and later on Z.ai and Zhipu hosts now keep their earlier reasoning in context: requests carry `thinking.clear_thinking: false`, which Z.ai's standard API endpoint needs before GLM-5.4 to stop clearing it. Other models on the same wire format and GLM behind a gateway such as OpenCode Go are unchanged.
 - DeepSeek reasoning models reached through OpenRouter now carry the reasoning of every earlier assistant turn when a request is rebuilt from history (after a model or host switch), as DeepSeek's own API requires, instead of only the tool-call turns. A turn that kept no reasoning is sent an empty `reasoning_content` on the chat route. The bundled OpenRouter DeepSeek rows carry the change.
 - Idle prompt-cache warming now keeps a 1-hour cache entry warm for 3 hours after the session's last request (refreshes at 54, 108 and 162 minutes), where it used to refresh only 5-minute entries and let every 1-hour entry expire once the agent settled. A 5-minute entry keeps its 30-minute window.
+- A URL read moves on to the next user agent when the server sends no response headers within 5 seconds, instead of waiting out the whole timeout under each one. www.minecraft.net never answers the `curl/8.0` and TextBot agents, so a read of its pages took a minute or aborted, and now takes about 10 seconds. The last user agent still gets the full timeout, so a slow site that answers it still reads.
 
 ## [19.3.0] - 2026-11-28
 
