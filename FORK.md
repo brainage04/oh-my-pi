@@ -17,3 +17,4 @@ A fork of [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) that carries a
 - GLM 4.7 and later on Z.ai hosts keep their earlier reasoning in context (`thinking.clear_thinking: false`), and DeepSeek reasoning models behind OpenRouter carry `reasoning_content` on every assistant turn.
 - Idle prompt-cache warming keeps a 1-hour cache entry warm for 3 hours after the last request.
 - Two diagnostics for a frozen transcript (A-3069): the log gets a `TUI dispatch link stalled` warning when a session-event handler runs for more than 5 seconds, and a `TSP: transcript changes unsent` debug line when transcript changes wait 10 seconds with no frame sent.
+- A URL read moves on to the next user agent when one gets no response headers within 5 seconds, instead of waiting out the whole timeout (www.minecraft.net never answers `curl/8.0` or TextBot). The last user agent keeps the full timeout.
