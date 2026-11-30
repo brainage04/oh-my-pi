@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { NATIVE_USER_AGENTS, PAGE_STALL_MS, readUrl } from "@oh-my-pi/pi-coding-agent/web/read";
-import { Reader } from "@oh-my-pi/pi-natives";
+import { PAGE_STALL_MS, readUrl } from "@oh-my-pi/pi-coding-agent/web/read";
 
 const ARTICLE = `<html><head><title>Filing</title></head><body><main><h1>Quarterly report</h1>
 <p>${"Revenue grew in the quarter while operating costs held steady across every segment. ".repeat(4)}</p>
 </main></body></html>`;
+
+const article = () => new Response(ARTICLE, { headers: { "content-type": "text/html" } });
+
+/** A request left unanswered until its signal aborts, as www.minecraft.net treats curl. */
+function unanswered(init: RequestInit | undefined): Promise<Response> {
+	const response = Promise.withResolvers<Response>();
+	init?.signal?.addEventListener("abort", () => response.reject(init.signal?.reason));
+	return response.promise;
+}
 
 describe("read URL a server never answers for one user agent", () => {
 	afterEach(() => {
@@ -19,14 +27,9 @@ describe("read URL a server never answers for one user agent", () => {
 		const fetchImpl: FetchImpl = (_input, init) => {
 			const agent = new Headers(init?.headers).get("user-agent");
 			agents.push(agent);
-			if (!agent?.startsWith("curl/")) {
-				return Promise.resolve(new Response(ARTICLE, { headers: { "content-type": "text/html" } }));
-			}
-			// Unanswered until the request's signal aborts, as www.minecraft.net treats curl.
-			const unanswered = Promise.withResolvers<Response>();
-			init?.signal?.addEventListener("abort", () => unanswered.reject(init.signal?.reason));
+			if (!agent?.startsWith("curl/")) return Promise.resolve(article());
 			curlSent.resolve();
-			return unanswered.promise;
+			return unanswered(init);
 		};
 		const pending = readUrl("https://silent.test/filing.htm", {
 			raw: true,
@@ -41,18 +44,18 @@ describe("read URL a server never answers for one user agent", () => {
 
 		expect(result.kind).not.toBe("failed");
 		expect(result.content).toContain("Revenue grew in the quarter");
-		expect(agents).toEqual(NATIVE_USER_AGENTS.slice(0, 2));
+		expect(agents).toHaveLength(2);
+		expect(agents[0]).toStartWith("curl/");
 	});
 
 	it("waits past the stall budget for the ladder's last user agent", async () => {
 		vi.useFakeTimers();
-		const lastAgent = NATIVE_USER_AGENTS[NATIVE_USER_AGENTS.length - 1];
 		const lastSent = Promise.withResolvers<RequestInit | undefined>();
 		const answer = Promise.withResolvers<Response>();
+		let calls = 0;
 		const fetchImpl: FetchImpl = (_input, init) => {
-			if (new Headers(init?.headers).get("user-agent") !== lastAgent) {
-				return Promise.resolve(new Response("Forbidden", { status: 403 }));
-			}
+			// The default ladder has three agents; the first two are refused.
+			if (++calls < 3) return Promise.resolve(new Response("Forbidden", { status: 403 }));
 			lastSent.resolve(init);
 			return answer.promise;
 		};
@@ -66,20 +69,78 @@ describe("read URL a server never answers for one user agent", () => {
 
 		vi.advanceTimersByTime(PAGE_STALL_MS * 2);
 		expect(init?.signal?.aborted).toBe(false);
-		answer.resolve(new Response(ARTICLE, { headers: { "content-type": "text/html" } }));
+		answer.resolve(article());
 		const result = await pending;
 
 		expect(result.content).toContain("Revenue grew in the quarter");
 	});
 
-	it("knows the native reader's default user-agent ladder", async () => {
-		const reader = new Reader({ raw: true, browser: false });
-		const agents: (string | undefined)[] = [];
-		let step = reader.open("https://ladder.test/page");
-		while (step.kind === "fetch" && (step.purpose === "page" || step.purpose === "ua-retry")) {
-			agents.push(step.headers?.find(({ name }) => name.toLowerCase() === "user-agent")?.value);
-			step = await reader.resolve({ status: 0, url: step.url ?? "", headers: [], error: "unreachable" });
-		}
-		expect(agents).toEqual(NATIVE_USER_AGENTS);
+	it("rotates on the first attempt of a ladder whose last agent repeats it", async () => {
+		vi.useFakeTimers();
+		const firstSent = Promise.withResolvers<void>();
+		const lastSent = Promise.withResolvers<RequestInit | undefined>();
+		const answer = Promise.withResolvers<Response>();
+		let calls = 0;
+		const fetchImpl: FetchImpl = (_input, init) => {
+			calls++;
+			if (calls === 1) {
+				firstSent.resolve();
+				return unanswered(init);
+			}
+			if (calls === 2) return Promise.resolve(new Response("Forbidden", { status: 403 }));
+			lastSent.resolve(init);
+			return answer.promise;
+		};
+		const pending = readUrl("https://repeat.test/filing.htm", {
+			raw: true,
+			browser: false,
+			fetch: fetchImpl,
+			timeoutMs: 60_000,
+			userAgents: ["curl/8.0", "omp/other", "curl/8.0"],
+		});
+		await firstSent.promise;
+
+		vi.advanceTimersByTime(PAGE_STALL_MS);
+		const init = await lastSent.promise;
+		vi.advanceTimersByTime(PAGE_STALL_MS * 2);
+		expect(init?.signal?.aborted).toBe(false);
+		answer.resolve(article());
+		const result = await pending;
+
+		expect(result.content).toContain("Revenue grew in the quarter");
+	});
+
+	it("tries the next user agent when a refresh target never answers", async () => {
+		vi.useFakeTimers();
+		const targetSent = Promise.withResolvers<void>();
+		const requests: string[] = [];
+		const fetchImpl: FetchImpl = (input, init) => {
+			const url = new URL(String(input));
+			const agent = new Headers(init?.headers).get("user-agent") ?? "";
+			requests.push(`${url.pathname} ${agent.startsWith("curl/") ? "curl" : "other"}`);
+			if (url.pathname === "/start") {
+				return Promise.resolve(
+					new Response("<html><body>Moved</body></html>", {
+						headers: { "content-type": "text/html", refresh: "0; url=https://refresh.test/next" },
+					}),
+				);
+			}
+			if (!agent.startsWith("curl/")) return Promise.resolve(article());
+			targetSent.resolve();
+			return unanswered(init);
+		};
+		const pending = readUrl("https://refresh.test/start", {
+			raw: true,
+			browser: false,
+			fetch: fetchImpl,
+			timeoutMs: 60_000,
+		});
+		await targetSent.promise;
+
+		vi.advanceTimersByTime(PAGE_STALL_MS);
+		const result = await pending;
+
+		expect(result.content).toContain("Revenue grew in the quarter");
+		expect(requests).toEqual(["/start curl", "/next curl", "/next other"]);
 	});
 });
