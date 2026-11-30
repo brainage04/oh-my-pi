@@ -14,17 +14,6 @@ import { HttpSession } from "./http-session";
 export const sharedHttpSession = new HttpSession((input, init) => fetch(input, init));
 
 /**
- * The native reader's default user-agent ladder (`USER_AGENTS` in crates/web/src/reader.rs), used here
- * only to tell which page attempt is the last. The fork ships upstream's prebuilt addon, so the
- * ladder cannot be read from it; a test checks this copy against the addon.
- */
-export const NATIVE_USER_AGENTS = [
-	"curl/8.0",
-	"Mozilla/5.0 (compatible; TextBot/1.0)",
-	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-];
-
-/**
  * A page attempt under any user agent but the ladder's last gives up after this long without response
  * headers, so the next agent is tried. Some servers answer an agent they refuse with silence instead of a
  * status: www.minecraft.net sends nothing to `curl/8.0` or TextBot, and answers a Chrome agent in 40 ms
@@ -75,13 +64,6 @@ export async function readUrl(url: string, options: ReadOptions): Promise<ReadOu
 		browser: !fetchOverride && readerOptions.browser,
 		userAgents: userAgent === null ? readerOptions.userAgents : [userAgent],
 	});
-	const ladder =
-		userAgent !== null
-			? [userAgent]
-			: readerOptions.userAgents?.length
-				? readerOptions.userAgents
-				: NATIVE_USER_AGENTS;
-	const lastAgent = ladder.length > 1 ? ladder[ladder.length - 1] : undefined;
 	let step = reader.open(url);
 	let source: ReaderResponse | undefined;
 	let pageStatus: number | undefined;
@@ -103,9 +85,15 @@ export async function readUrl(url: string, options: ReadOptions): Promise<ReadOu
 				requestHeaders = Array.from(merged, ([name, value]) => ({ name, value }));
 			}
 			const cap = maxBytes === undefined ? step.maxBytes : Math.min(step.maxBytes ?? maxBytes, maxBytes);
-			const agent = step.headers?.find(({ name }) => name.toLowerCase() === "user-agent")?.value;
+			// The native reader asks a page attempt to wait out a 429 (`retry: "rate-limit"`) only under the
+			// ladder's last user agent, so `"none"` on a page attempt means another agent follows
+			// (`Reader::request` in crates/web/src/reader.rs).
 			const rotates =
-				(step.purpose === "page" || step.purpose === "ua-retry") && lastAgent !== undefined && agent !== lastAgent;
+				(step.purpose === "page" ||
+					step.purpose === "ua-retry" ||
+					step.purpose === "refetch" ||
+					step.purpose === "refresh") &&
+				step.retry === "none";
 			response = await http.request({
 				url: target,
 				method: initial ? (method ?? step.method) : step.method,
