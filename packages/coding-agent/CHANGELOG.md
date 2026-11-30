@@ -10,6 +10,7 @@
 - OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
 - Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
 - Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
+- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
 
 ## [19.4.10] - 2026-12-09
 

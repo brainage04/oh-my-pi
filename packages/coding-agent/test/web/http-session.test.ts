@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { afterEach, expect, it, vi } from "bun:test";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import type { FetchImpl } from "@oh-my-pi/pi-ai";
 import { HttpSession } from "@oh-my-pi/pi-coding-agent/web/http-session";
@@ -245,4 +245,51 @@ it.each([
 	const complete = await session.request({ url: server.url.href, maxBytes: 10 });
 	expect(complete.body?.toString()).toBe("0123456789");
 	expect(complete.truncated).toBe(false);
+});
+
+const STALL_MS = 1_000;
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+it("returns a transport error when a hop gets no response headers within stallMs", async () => {
+	vi.useFakeTimers();
+	const sent = Promise.withResolvers<void>();
+	const session = new HttpSession((_input, init) => {
+		const unanswered = Promise.withResolvers<Response>();
+		init?.signal?.addEventListener("abort", () => unanswered.reject(init.signal?.reason));
+		sent.resolve();
+		return unanswered.promise;
+	});
+	const pending = session.request({ url: "https://silent.test/", stallMs: STALL_MS, timeoutMs: 60_000 });
+	await sent.promise;
+
+	vi.advanceTimersByTime(STALL_MS);
+	const result = await pending;
+
+	expect(result.status).toBe(0);
+	expect(result.error).toBe(`No response headers within ${STALL_MS} ms`);
+});
+
+it("reads a body that ends after stallMs once its headers arrived in time", async () => {
+	vi.useFakeTimers();
+	const reading = Promise.withResolvers<void>();
+	const body = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+	const stream = new ReadableStream<Uint8Array>(
+		{ start: body.resolve, pull: () => reading.resolve() },
+		{ highWaterMark: 0 },
+	);
+	const session = new HttpSession(() => Promise.resolve(new Response(stream)));
+	const pending = session.request({ url: "https://slow-body.test/", stallMs: STALL_MS, timeoutMs: 60_000 });
+	await reading.promise;
+
+	vi.advanceTimersByTime(STALL_MS * 5);
+	const controller = await body.promise;
+	controller.enqueue(Buffer.from("whole body"));
+	controller.close();
+	const result = await pending;
+
+	expect(result.status).toBe(200);
+	expect(result.body?.toString()).toBe("whole body");
 });
