@@ -77,6 +77,7 @@ import { type ComposerStatus, caretOverflow, composerShape } from "../styles/com
 import {
 	type Atom,
 	atomRanges,
+	atomsIn,
 	type ChipKind,
 	chipColor,
 	chipLabel,
@@ -1092,7 +1093,7 @@ export class Composer {
 	/** The attachments the draft's chips stand for, in insertion order (token chips are not attachments). */
 	chips(): readonly Atom[] {
 		const text = this.#text();
-		return this.#atoms().filter(atom => atom.kind !== "token" && text.includes(atom.label));
+		return atomsIn(text, this.#atoms()).filter(atom => atom.kind !== "token");
 	}
 
 	/**
@@ -1148,7 +1149,7 @@ export class Composer {
 	/** The draft's atoms (those still in `text`), images and links. */
 	#draftState(text: string): DraftState {
 		return {
-			atoms: this.#atoms.peek().filter(atom => text.includes(atom.label)),
+			atoms: atomsIn(text, this.#atoms.peek()),
 			images: [...this.pendingImages],
 			links: [...this.pendingImageLinks],
 		};
