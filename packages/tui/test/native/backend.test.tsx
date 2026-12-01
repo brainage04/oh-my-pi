@@ -4,6 +4,7 @@ import {
 	createSurface,
 	For,
 	type JSXNode,
+	type KeyEvent,
 	type Reveal,
 	type ScrollRequest,
 	Show,
@@ -66,6 +67,7 @@ afterEach(() => {
 async function mount(
 	template: () => SurfaceTemplate,
 	options: FakeTernOptions = {},
+	onKey?: (key: KeyEvent) => boolean,
 	backendOptions: Partial<NativeBackendOptions> = {},
 ): Promise<Harness> {
 	const tern = new FakeTern(options);
@@ -74,7 +76,7 @@ async function mount(
 	tern.pump();
 	const connection = (await pending)!;
 	const surface = createSurface(template);
-	const backend = new NativeBackend({ surface, id: "s:t", ...backendOptions });
+	const backend = new NativeBackend({ surface, id: "s:t", onKey, ...backendOptions });
 	let seen = 0;
 	const h: Harness = {
 		tern,
@@ -1168,7 +1170,7 @@ describe("native unsent transcript diagnostic", () => {
 		try {
 			const text = signal("a");
 			let active = true;
-			const h = await mount(() => ({ main: <text>{text}</text> }), {}, { active: () => active });
+			const h = await mount(() => ({ main: <text>{text}</text> }), {}, undefined, { active: () => active });
 			active = false;
 			text.set("b");
 			h.settle();
@@ -1256,7 +1258,7 @@ describe("native unsent transcript diagnostic", () => {
 		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
 		try {
 			let active = true;
-			const h = await mount(() => ({ main: <text>transcript</text> }), {}, { active: () => active });
+			const h = await mount(() => ({ main: <text>transcript</text> }), {}, undefined, { active: () => active });
 			active = false;
 			h.tern.event({ ev: "gone", ids: ["s:t"] });
 			h.settle();
@@ -1276,6 +1278,7 @@ describe("native unsent transcript diagnostic", () => {
 			const h = await mount(
 				() => ({ main: <text>transcript</text>, dock: <text>{dockText}</text> }),
 				{},
+				undefined,
 				{
 					active: () => active,
 				},

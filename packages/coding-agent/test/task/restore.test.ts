@@ -441,6 +441,7 @@ describe("restoreSession with an older journal", () => {
 	let manager: AsyncJobManager | undefined;
 
 	afterEach(async () => {
+		setSystemTime();
 		vi.restoreAllMocks();
 		for (const id of ids) AgentRegistry.global().unregister(id);
 		await manager?.dispose({ timeoutMs: 1000 });
@@ -457,35 +458,29 @@ describe("restoreSession with an older journal", () => {
 		["agentId and status null", { jobId: "OldJob", agentId: null, status: null }],
 		["agentId absent, status absent", { jobId: "OldJobIdOnly" }],
 	])("still restores a finished child when the delivery has %s", async (_label, job) => {
+		setSystemTime(new Date("2026-10-14T00:00:00Z"));
 		tempDir = TempDir.createSync("@pi-restore-legacy-");
 		const cwd = tempDir.path();
 		const main = SessionManager.create(cwd, path.join(cwd, "sessions"));
+		recordSessionActivation(main);
 		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
 		const mainFile = main.getSessionFile();
 		if (!mainFile) throw new Error("Expected a persisted session file");
 		const id = String((job as { jobId: string }).jobId);
+		setSystemTime(new Date("2026-10-14T00:01:00Z"));
 		await writeSubagent(mainFile, cwd, id, cutOff, "scout");
 		main.appendCustomMessageEntry("async-result", "Background job has completed.", true, { jobs: [job] });
+		recordSessionActivation(main);
+		await main.ensureOnDisk();
 		await main.close();
+		const active = await SessionManager.open(mainFile);
+		setSystemTime();
 
 		manager = new AsyncJobManager({});
-		const result: SingleResult = {
-			index: 0,
-			id,
-			agent: id,
-			agentSource: "user",
-			task: `${id} task`,
-			exitCode: 0,
-			output: "restored",
-			stderr: "",
-			truncated: false,
-			durationMs: 5,
-			tokens: 0,
-			requests: 1,
-		};
+		const result = taskResult(id, id, { agentSource: "user", task: `${id} task`, output: "restored" });
 		const followUp = vi.spyOn(executorModule, "runSubagentFollowUpTurn").mockResolvedValue(result);
 		const session = {
-			sessionManager: { getSessionFile: () => mainFile, getEntries: () => main.getEntries() },
+			sessionManager: active,
 			asyncJobManager: manager,
 			settings: Settings.isolated(),
 			restoreInterruptedTurn: vi.fn(async () => true),
@@ -496,6 +491,7 @@ describe("restoreSession with an older journal", () => {
 		expect(outcome.subagents).toEqual([id]);
 		expect(followUp).toHaveBeenCalledTimes(1);
 		await manager.getJob(id)!.promise;
+		await active.close();
 	});
 });
 describe("restoreSession with a nested subagent", () => {
@@ -504,6 +500,7 @@ describe("restoreSession with a nested subagent", () => {
 	let manager: AsyncJobManager | undefined;
 
 	afterEach(async () => {
+		setSystemTime();
 		vi.restoreAllMocks();
 		for (const id of ids) AgentRegistry.global().unregister(id);
 		await manager?.dispose({ timeoutMs: 1000 });
@@ -518,12 +515,15 @@ describe("restoreSession with a nested subagent", () => {
 	 * cutoff must be read from that journal, or a finished grandchild relaunches.
 	 */
 	it("reads a grandchild's terminal result from its parent subagent's journal", async () => {
+		setSystemTime(new Date("2026-10-15T00:00:00Z"));
 		tempDir = TempDir.createSync("@pi-restore-nested-");
 		const cwd = tempDir.path();
 		const main = SessionManager.create(cwd, path.join(cwd, "sessions"));
+		recordSessionActivation(main);
 		main.appendMessage({ role: "user", content: "fan out", timestamp: Date.now() });
 		const mainFile = main.getSessionFile();
 		if (!mainFile) throw new Error("Expected a persisted session file");
+		setSystemTime(new Date("2026-10-15T00:01:00Z"));
 		// The parent subagent is cut off too, so it restores and the child is reached
 		// through its own journal either way.
 		const parentFile = await writeSubagent(mainFile, cwd, "NestedParent", cutOff, "scout");
@@ -543,31 +543,27 @@ describe("restoreSession with a nested subagent", () => {
 		await childFile.close();
 		// The child's delivery lands in its parent subagent's journal, not the main
 		// session's: that is the journal the cutoff must be read from.
+		setSystemTime(new Date("2026-10-15T00:02:00Z"));
 		const parentJournal = await SessionManager.open(parentFile, undefined, undefined, { throwIfMissing: true });
 		parentJournal.appendCustomMessageEntry("async-result", "Background job NestedChild has completed.", true, {
 			jobs: [{ jobId: "NestedChild", type: "task", status: "completed", agentId: "NestedChild" }],
 		});
 		await parentJournal.close();
+		recordSessionActivation(main);
+		await main.ensureOnDisk();
 		await main.close();
+		const active = await SessionManager.open(mainFile);
+		setSystemTime();
 
 		manager = new AsyncJobManager({});
-		const result: SingleResult = {
-			index: 0,
-			id: "NestedParent",
-			agent: "NestedParent",
+		const result = taskResult("NestedParent", "NestedParent", {
 			agentSource: "user",
 			task: "NestedParent task",
-			exitCode: 0,
 			output: "restored",
-			stderr: "",
-			truncated: false,
-			durationMs: 5,
-			tokens: 0,
-			requests: 1,
-		};
+		});
 		const followUp = vi.spyOn(executorModule, "runSubagentFollowUpTurn").mockResolvedValue(result);
 		const session = {
-			sessionManager: { getSessionFile: () => mainFile, getEntries: () => main.getEntries() },
+			sessionManager: active,
 			asyncJobManager: manager,
 			settings: Settings.isolated(),
 			restoreInterruptedTurn: vi.fn(async () => true),
@@ -579,5 +575,6 @@ describe("restoreSession with a nested subagent", () => {
 		expect(followUp).toHaveBeenCalledTimes(1);
 		expect(followUp.mock.calls[0]![0]).toMatchObject({ id: "NestedParent" });
 		await manager.getJob("NestedParent")!.promise;
+		await active.close();
 	});
 });
