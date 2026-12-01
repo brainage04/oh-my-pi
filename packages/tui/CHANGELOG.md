@@ -17,6 +17,9 @@
 - Fixed custom themes without a `btwMode` color failing to load. The color now falls back to `accent` ([#21185](https://github.com/can1357/oh-my-pi/pull/21185) by [@ahashim](https://github.com/ahashim)).
 - Fixed JPEG, WebP and other non-PNG images leaving blank rows when written to scrollback on Kitty with in-place resize (Herdr, `PI_TUI_RESIZE_IN_PLACE`) ([#21150](https://github.com/can1357/oh-my-pi/issues/21150)).
 - Fixed italic text, such as thinking blocks, showing as reverse-video standout under `screen*` terminfo sessions like byobu or GNU screen ([#21043](https://github.com/can1357/oh-my-pi/pull/21043) by [@Shra1V32](https://github.com/Shra1V32)).
+### Added
+
+- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
 
 ## [19.4.0] - 2026-11-30
 
@@ -35,9 +38,6 @@
 - Theme names that contain path separators are now treated as unknown themes and fall back to the default, so they can no longer load files from outside the themes directory ([#20407](https://github.com/can1357/oh-my-pi/pull/20407) by [@JamieJ5926](https://github.com/JamieJ5926)).
 - Fullscreen mode now keeps your reading position when a terminal resize rewraps transcript text ([#20976](https://github.com/can1357/oh-my-pi/pull/20976) by [@camjac251](https://github.com/camjac251)).
 - Docked reports and prompts now shrink to fit when the dock is taller than the terminal, so their top edges stay visible ([#20788](https://github.com/can1357/oh-my-pi/pull/20788) by [@jaredlyon](https://github.com/jaredlyon)).
-### Added
-
-- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
 
 ## [19.3.0] - 2026-11-28
 
