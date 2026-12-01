@@ -11,13 +11,13 @@ name: Fork release
 # hosts, and every one of them is platform-independent.
 #
 # Tag format: `v<upstream version>+bp.<n>` (semver build metadata, so the release
-# compares equal to upstream's version), e.g. `v19.3.0+bp.1`.
+# compares equal to upstream's version), e.g. `v19.4.0+bp.1`.
 
 on:
   workflow_dispatch:
      inputs:
         tag:
-           description: "Tag to build and release, e.g. v19.3.0+bp.1. The tag must already exist and point at the commit this run builds (dispatch from that tag)."
+           description: "Tag to build and release, e.g. v19.4.0+bp.1. The tag must already exist and point at the commit this run builds (dispatch from that tag)."
            required: true
            type: string
   push:
