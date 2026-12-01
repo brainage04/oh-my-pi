@@ -50,18 +50,24 @@ interface PromptTerm {
 	display?: string;
 }
 
-/** `text` with each chip label drawn in its color (bold), linked to its file when `hyperlinks`. */
+/**
+ * `text` with each chip label drawn in its color (bold), linked to its file when `hyperlinks`. One pass
+ * with the longest label first, so `📷 #1` does not style the front of `📷 #10`.
+ */
 function colorChips(theme: Theme, text: string, chips: readonly TermChip[], hyperlinks: boolean): string {
-	let out = text;
-	for (const chip of chips) {
+	if (chips.length === 0) return text;
+	const byLabel = new Map<string, TermChip>();
+	for (const chip of chips) if (!byLabel.has(chip.t)) byLabel.set(chip.t, chip);
+	const labels = [...byLabel.keys()].sort((a, b) => b.length - a.length).map(label => RegExp.escape(label));
+	return text.replace(new RegExp(labels.join("|"), "g"), label => {
+		const chip = byLabel.get(label)!;
 		const styled = chip.color.startsWith("#")
 			? hexFg(chip.color, `\x1b[1m${chip.t}\x1b[22m`)
 			: chip.pill
 				? theme.bg("customMessageBg", theme.style(chip.color, chip.t))
 				: theme.style(chip.color, chip.t);
-		out = out.split(chip.t).join(fileLink({ hyperlinks }, styled, chip.link?.path, chip.link?.line));
-	}
-	return out;
+		return fileLink({ hyperlinks }, styled, chip.link?.path, chip.link?.line);
+	});
 }
 
 /** Prompt Markdown as a user bubble draws it (unfilled): bubble prose color, chips in their colors. */
