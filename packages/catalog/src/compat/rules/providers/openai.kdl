@@ -111,6 +111,38 @@ provider "openai" {
 			limits context=1050000
 			supports-tools #false
 		}
+		// GPT Image 2.5 and 2.6 (Sunburst and Flare) run as the `image_generation`
+		// tool's `model` on a Responses carrier; the Image API is not wired for
+		// first-party OpenAI. All four bill the same per-token rates
+		// (developers.openai.com/api/docs/pricing, Images, Standard).
+		model "gpt-image-2.6-sunburst" name="GPT Image 2.6 Sunburst" {
+			reasoning #false
+			input "text" "image"
+			cost input=5 output=30 cache-read=1.25 cache-write=0
+			limits context=10000
+			supports-tools #false
+		}
+		model "gpt-image-2.6-flare" name="GPT Image 2.6 Flare" {
+			reasoning #false
+			input "text" "image"
+			cost input=5 output=30 cache-read=1.25 cache-write=0
+			limits context=10000
+			supports-tools #false
+		}
+		model "gpt-image-2.5-sunburst" name="GPT Image 2.5 Sunburst" {
+			reasoning #false
+			input "text" "image"
+			cost input=5 output=30 cache-read=1.25 cache-write=0
+			limits context=10000
+			supports-tools #false
+		}
+		model "gpt-image-2.5-flare" name="GPT Image 2.5 Flare" {
+			reasoning #false
+			input "text" "image"
+			cost input=5 output=30 cache-read=1.25 cache-write=0
+			limits context=10000
+			supports-tools #false
+		}
 	}
 
 	models "gpt-6-luna-decisions" {
@@ -121,6 +153,9 @@ provider "openai" {
 	}
 	models "text-embedding-3-small" "text-embedding-3-large" "text-embedding-ada-002" {
 		kind "embedding"
+	}
+	models "gpt-image-2.6-sunburst" "gpt-image-2.6-flare" "gpt-image-2.5-sunburst" "gpt-image-2.5-flare" {
+		kind "image"
 	}
 
 	// Replaces the strict-mode provider whitelist entry.
