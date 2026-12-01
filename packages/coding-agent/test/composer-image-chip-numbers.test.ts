@@ -29,7 +29,9 @@ it("expands every one of 42 pasted image chips to its own marker, in order", () 
 	const composer = new Composer();
 	pasteImages(composer, IMAGE_COUNT);
 
-	const expected = Array.from({ length: IMAGE_COUNT }, (_, i) => `${formatVisionMarker("image", i + 1, DIMS)} `).join("");
+	const expected = Array.from({ length: IMAGE_COUNT }, (_, i) => `${formatVisionMarker("image", i + 1, DIMS)} `).join(
+		"",
+	);
 	expect(composer.expandedText()).toBe(expected);
 });
 
@@ -44,7 +46,9 @@ it("keeps all 42 pasted images attached when the submission is compacted against
 it("lists exactly the chips the draft holds", () => {
 	const composer = new Composer();
 	pasteImages(composer, 12);
-	expect(composer.chips().map(chip => chip.label)).toEqual(Array.from({ length: 12 }, (_, i) => chipLabel("image", i + 1)));
+	expect(composer.chips().map(chip => chip.label)).toEqual(
+		Array.from({ length: 12 }, (_, i) => chipLabel("image", i + 1)),
+	);
 
 	// Only `#10` is left in the text: chip #1 is not shown for the front of `#10`.
 	composer.setText(chipLabel("image", 10));
