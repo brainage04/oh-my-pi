@@ -67,3 +67,14 @@ it("matches the longest label at a position, for any chip kind", () => {
 	expect(atomRanges(text, atoms).map(range => range.atom.n)).toEqual([10, 1, 11, 1]);
 	expect(expandAtoms(text, atoms)).toBe("tenth first [Video #11] [Video #1]");
 });
+
+it("still deletes through two atoms whose labels overlap without one starting the other", () => {
+	const composer = new Composer();
+	composer.insertAtom("abc", "first");
+	composer.insertAtom("bcd", "second");
+	composer.setText("abcd");
+
+	composer.replaceRange(0, 1, "");
+
+	expect(composer.text()).toBe("");
+});
