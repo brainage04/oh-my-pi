@@ -153,8 +153,12 @@ async function expectNoBlankTurns(session: AgentSession): Promise<void> {
 		expect(blankTurns(messages)).toEqual([]);
 	}
 	const entries = session.sessionManager.getEntries();
-	for (const entry of entries) {
-		if (entry.type !== "message" || blankTurns([entry.message]).length === 0) continue;
+	const journaledBlankTurns = entries.filter(
+		entry => entry.type === "message" && blankTurns([entry.message]).length > 0,
+	);
+	// The discard appends a marker and leaves the turn in the journal, where a rewrite would have removed it.
+	expect(journaledBlankTurns).not.toEqual([]);
+	for (const entry of journaledBlankTurns) {
 		expect(entries).toContainEqual(
 			expect.objectContaining({
 				type: "branch_summary",
