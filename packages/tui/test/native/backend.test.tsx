@@ -1207,7 +1207,7 @@ describe("native unsent transcript diagnostic", () => {
 	it("reports a surface that starts inactive, before any change arrives", async () => {
 		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
 		try {
-			const h = await mount(() => ({ main: <text>transcript</text> }), {}, { active: () => false });
+			const h = await mount(() => ({ main: <text>transcript</text> }), {}, undefined, { active: () => false });
 			h.clock.advance(UNSENT_FRAME_MS - 1);
 			expect(unsentLines(debug)).toHaveLength(0);
 			h.clock.advance(1);
