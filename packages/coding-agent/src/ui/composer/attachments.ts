@@ -135,17 +135,34 @@ export function chipColor(kind: ChipKind, n: number): string {
 	return PALETTE[(((n + offset) % PALETTE.length) + PALETTE.length) % PALETTE.length]!;
 }
 
-/** Ranges of the atoms present in `text`, in text order. */
+/**
+ * Ranges of the atoms present in `text`, in text order, none inside another. Labels carry no
+ * terminator (`📷 #1` begins `📷 #10`), so where several match at one position the longest wins.
+ */
 export function atomRanges(text: string, atoms: readonly Atom[]): { from: number; to: number; atom: Atom }[] {
-	const out: { from: number; to: number; atom: Atom }[] = [];
+	const found: { from: number; to: number; atom: Atom }[] = [];
 	for (const atom of atoms) {
 		let at = text.indexOf(atom.label);
 		while (at !== -1) {
-			out.push({ from: at, to: at + atom.label.length, atom });
+			found.push({ from: at, to: at + atom.label.length, atom });
 			at = text.indexOf(atom.label, at + atom.label.length);
 		}
 	}
-	return out.sort((a, b) => a.from - b.from);
+	found.sort((a, b) => a.from - b.from || b.to - a.to);
+	const out: typeof found = [];
+	let end = 0;
+	for (const range of found) {
+		if (range.from < end) continue;
+		out.push(range);
+		end = range.to;
+	}
+	return out;
+}
+
+/** The atoms of `atoms` whose label stands in `text`, in their own order. */
+export function atomsIn(text: string, atoms: readonly Atom[]): Atom[] {
+	const labels = new Set(atomRanges(text, atoms).map(range => range.atom.label));
+	return atoms.filter(atom => labels.has(atom.label));
 }
 
 /** `text` with every atom replaced by its expansion. */
@@ -153,7 +170,6 @@ export function expandAtoms(text: string, atoms: readonly Atom[]): string {
 	let out = "";
 	let at = 0;
 	for (const range of atomRanges(text, atoms)) {
-		if (range.from < at) continue;
 		out += text.slice(at, range.from) + (range.atom.expansion ?? range.atom.label);
 		at = range.to;
 	}
