@@ -12,8 +12,8 @@ import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 import { listFetch, withTempDir } from "./helpers/ucatalog2";
 
 const DAYBREAK_EFFORTS = [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max];
-// Only the openai seed's Responses rows are Daybreak/GPT-5.6 chat models.
-const DAYBREAK_MODELS = seedModels("openai").filter(model => model.api === "openai-responses");
+// Only the openai seed's reasoning Responses rows are Daybreak/GPT-5.6 chat models; its image rows are not.
+const DAYBREAK_MODELS = seedModels("openai").filter(model => model.api === "openai-responses" && model.reasoning);
 
 describe("OpenAI Daybreak and GPT-5.6 models", () => {
 	test("bakes off support and long-context pricing onto every first-party GPT-5.6 alias", () => {

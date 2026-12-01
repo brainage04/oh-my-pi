@@ -16,6 +16,10 @@ test.each([
 	["local", "lfm2.5-230m", "tiny"],
 	// Hosted seeds keep the kinds their dedicated runners require.
 	["openai-codex", "gpt-image-2", "image"],
+	["openai", "gpt-image-2.6-sunburst", "image"],
+	["openai", "gpt-image-2.6-flare", "image"],
+	["openai", "gpt-image-2.5-sunburst", "image"],
+	["openai", "gpt-image-2.5-flare", "image"],
 	["deepinfra", "black-forest-labs/FLUX-2-pro", "image"],
 	["deepinfra", "hexgrad/Kokoro-82M", "tts"],
 	["deepinfra", "Qwen/Qwen3-TTS", "tts"],
