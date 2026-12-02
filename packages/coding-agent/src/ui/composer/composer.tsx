@@ -730,18 +730,19 @@ export class Composer {
 		const atom = atoms.find(candidate => candidate.image === placeholder);
 		if (!atom) return;
 		this.#atoms.set(atoms.filter(candidate => candidate !== atom));
-		this.#removeLabel(atom.label);
+		this.#removeAtom(atom, atoms);
 	}
 
-	/** Remove every occurrence of chip `label` from the draft, with the space after each. */
-	#removeLabel(label: string): void {
+	#removeAtom(atom: Atom, atoms: readonly Atom[]): void {
 		const text = this.#text();
 		const cursor = this.#cursor();
 		let next = "";
 		let at = 0;
 		let shift = 0;
-		for (let from = text.indexOf(label); from !== -1; from = text.indexOf(label, at)) {
-			const to = from + label.length + (text[from + label.length] === " " ? 1 : 0);
+		for (const range of atomRanges(text, atoms)) {
+			if (range.atom !== atom) continue;
+			const from = range.from;
+			const to = range.to + (text[range.to] === " " ? 1 : 0);
 			if (cursor > from) shift += Math.min(cursor, to) - from;
 			next += text.slice(at, from);
 			at = to;
