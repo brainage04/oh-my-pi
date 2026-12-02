@@ -78,3 +78,23 @@ it("still deletes through two atoms whose labels overlap without one starting th
 
 	expect(composer.text()).toBe("");
 });
+
+it("keeps every other image when the first pending attachment fails", () => {
+	const composer = new Composer();
+	const first = composer.beginAttachment(chipLabel("image", 1), formatVisionMarker("image", 1, DIMS), "image");
+	for (let n = 2; n <= IMAGE_COUNT; n++) {
+		composer.insertAtom(chipLabel("image", n), formatVisionMarker("image", n, DIMS), {
+			kind: "image",
+			image: image(n),
+		});
+	}
+
+	first.fail();
+
+	const remaining = Array.from({ length: IMAGE_COUNT - 1 }, (_, i) => i + 2);
+	expect(composer.chips().map(chip => chip.n)).toEqual(remaining);
+	expect(composer.expandedText()).toBe(remaining.map(n => `${formatVisionMarker("image", n, DIMS)} `).join(""));
+	expect(compactImageMarkers(composer.expandedText(), composer.pendingImages.length)?.keep).toEqual(
+		remaining.map(n => n - 1),
+	);
+});
