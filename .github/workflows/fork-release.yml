@@ -103,12 +103,6 @@ jobs:
 
         - run: bun install --frozen-lockfile
 
-        # The linux-x64 addon pair, installed through the same driver the PR path
-        # and the release path use. Upstream's release job takes the pair from its
-        # own Bazel build; the fork's patches are TypeScript only, so the published
-        # @oh-my-pi/pi-natives-linux-x64 package at exactly this version carries the
-        # same addon bytes a Bazel build of this commit would produce, and the
-        # driver stamps them for embedding.
         - name: Install linux-x64 native addons
           shell: bash
           env:
@@ -119,10 +113,9 @@ jobs:
              tarball="$(curl -fsSL --retry 5 --retry-max-time 60 "$url" | bun -e 'const d = await new Response(Bun.stdin.stream()).json(); console.log(d.dist.tarball)')"
              echo "Fetching $tarball"
              curl -fsSL --retry 5 --retry-max-time 120 "$tarball" | tar -xz -C "$RUNNER_TEMP"
-             mkdir -p ci-natives/natives-linux-x64-baseline ci-natives/natives-linux-x64-modern
-             cp "$RUNNER_TEMP/package/pi_natives.linux-x64-baseline.node" ci-natives/natives-linux-x64-baseline/
-             cp "$RUNNER_TEMP/package/pi_natives.linux-x64-modern.node" ci-natives/natives-linux-x64-modern/
-             bun scripts/bazel-natives.ts linux-x64-baseline linux-x64-modern \
+             mkdir -p ci-natives/natives-linux-x64
+             cp "$RUNNER_TEMP/package/pi_natives.linux-x64.node" ci-natives/natives-linux-x64/
+             bun scripts/bazel-natives.ts linux-x64 \
                --source ci-natives --dest packages/natives/native
 
         - name: Build release binary
