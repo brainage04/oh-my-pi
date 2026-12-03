@@ -8,6 +8,7 @@ import { useSessionHarness } from "./helpers/agent-session-9";
 import { getTestModel } from "./helpers/model-fixtures";
 
 const FOOTPRINT = 10_000;
+const SYSTEM_PROMPT = ["The system prompt remains unchanged."];
 const TURNS = 3;
 const RESET_TURN = TURNS - 1;
 const MODEL = getTestModel("anthropic", model => model.api === "anthropic-messages");
@@ -49,16 +50,17 @@ describe("Anthropic inherited system-prompt evidence", () => {
 			messages.push({ role: "user", content: `turn ${turn}`, timestamp: turn });
 			const reply = await streamAnthropic(
 				MODEL,
-				{ systemPrompt: ["The system prompt remains unchanged."], messages },
+				{ systemPrompt: SYSTEM_PROMPT, messages },
 				{
 					apiKey: "sk-ant-api03-test",
 					sessionId: "cache-marker-thread-test",
 					statefulResponses: true,
 					providerSessionState,
 					fetch,
-					onRequestPayload: payload => session.recordProviderFinalPayload(MODEL, payload),
+					onRequestPayload: payload => session.recordProviderRequestCacheState(SYSTEM_PROMPT, payload, MODEL),
 				},
 			).result();
+			expect(reply.errorMessage).toBeUndefined();
 			expect(reply.stopReason).toBe("stop");
 			messages.push(reply);
 			session.sessionManager.appendMessage(reply);
