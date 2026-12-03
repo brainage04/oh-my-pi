@@ -2164,24 +2164,18 @@ export class EventController {
 				this.#resolveDisplaceablePoll();
 			}
 			const usage = event.message.usage;
-			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
+			if (assistantUsageIsBilled(usage)) {
 				const previous = this.ctx.lastAssistantMessage;
-				const cacheResetId = this.ctx.viewSession.sessionManager.getLastCacheResetId();
-				if (
-					cfgDisplayCacheMissMarker.get(settings) &&
-					cacheResetId === this.ctx.lastAssistantCacheResetId &&
-					previous?.provider === event.message.provider &&
-					previous.model === event.message.model
-				) {
+				if (cfgDisplayCacheMissMarker.get(settings)) {
 					const invalidation = detectCacheInvalidation(
-						previous.usage,
+						previous?.usage,
 						usage,
-						event.message.timestamp - previous.timestamp,
+						previous && event.message.timestamp - previous.timestamp,
+						this.ctx.viewSession.sessionManager.getCacheMissReason(event.message),
 					);
 					if (invalidation) streaming.cacheInvalidation.set(invalidation);
 				}
 				this.ctx.lastAssistantMessage = event.message;
-				this.ctx.lastAssistantCacheResetId = cacheResetId;
 			}
 			streaming.servedModelMismatch.set(this.ctx.servedModelTracker.check(event.message));
 			streaming.finalized.set(true);
