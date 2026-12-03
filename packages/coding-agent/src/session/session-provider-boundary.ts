@@ -98,7 +98,8 @@ export class SessionProviderBoundary {
 		let effortConfigDigest: string | null | undefined;
 		let systemPrompt: string[] | undefined;
 		if (model.api === "anthropic-messages" && !(model as Model<"anthropic-messages">).compat.bedrockMessagesApi) {
-			systemPrompt = payload.system === undefined ? [] : requestPromptText(payload.system, "text");
+			if (payload.system !== undefined) systemPrompt = requestPromptText(payload.system, "text");
+			else if (!isRecord(payload.thread) || payload.thread.type !== "continue") systemPrompt = [];
 		} else if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
 			if (
 				!payload.previous_response_id &&

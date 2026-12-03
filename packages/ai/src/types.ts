@@ -1479,6 +1479,7 @@ export interface AssistantMessage {
 	credentialId?: number;
 	/** Account scope resolved from the stored credential that served this response. */
 	servingCredentialHash?: string;
+	sessionMessageId?: string;
 	contextSnapshot?: ContextSnapshot;
 	retryRecovery?: AssistantRetryRecovery;
 	responseId?: string; // Provider-specific response/message identifier when the upstream API exposes one

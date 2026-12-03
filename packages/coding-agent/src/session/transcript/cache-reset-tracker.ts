@@ -198,6 +198,7 @@ export class CacheResetTracker {
 			if (recorded.role !== "assistant") continue;
 			if (
 				recorded === message ||
+				(recorded.sessionMessageId !== undefined && recorded.sessionMessageId === message.sessionMessageId) ||
 				(recorded.timestamp === message.timestamp &&
 					recorded.provider === message.provider &&
 					recorded.model === message.model &&
