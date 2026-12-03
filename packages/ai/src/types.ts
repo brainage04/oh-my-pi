@@ -1478,6 +1478,7 @@ export interface AssistantMessage {
 	 * the session's live setting may already have changed.
 	 */
 	serviceTier?: ServiceTier;
+	reportedServiceTier?: ServiceTier;
 	usage: Usage;
 	/**
 	 * Visible output tokens a history rewrite (shake) has since removed from

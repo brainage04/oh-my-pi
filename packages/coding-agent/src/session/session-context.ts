@@ -28,6 +28,7 @@ import {
 import { CONTEXT_NOTES_ENTRY_TYPE, getContextNotes, renderContextNotes } from "./context-notes";
 import {
 	type CompactionEntry,
+	DISCARDED_ENTRY_BRANCH_MARKER,
 	type CustomMessageEntry,
 	EPHEMERAL_MODEL_CHANGE_ROLE,
 	resolveSessionLeafId,
@@ -129,19 +130,9 @@ export interface SessionContext {
 	mode: string;
 	/** Mode-specific data from the last mode_change entry */
 	modeData?: Record<string, unknown>;
-	/**
-	 * Array parallel to messages, indicating which assistant turns should
-	 * have their prompt-cache misses suppressed/explained (because a model,
-	 * compaction, or plan-mode transition directly preceded them).
-	 * Only populated in transcript mode.
-	 */
-	cacheMissExplainedAt?: boolean[];
-	cacheMissExplainedEntryIds?: ReadonlySet<string>;
-	/**
-	 * A model/compaction/plan-mode reset follows the last assistant turn, so the
-	 * next live turn's prompt-cache miss is explained. Only set in transcript mode.
-	 */
-	nextCacheMissExplained?: boolean;
+	cacheMissReasonsAt?: (string | undefined)[];
+	cacheMissReasonsByEntryId?: ReadonlyMap<string, string>;
+	transcriptEntryIds?: (string | undefined)[];
 }
 
 /** Lists session model strings to try when restoring, in fallback order. */
@@ -425,16 +416,19 @@ export function buildSessionContext(
 	// 2. Emit kept messages (from firstKeptEntryId up to compaction)
 	// 3. Emit messages after compaction
 	const messages: AgentMessage[] = [];
-	const cacheMissExplainedAt: boolean[] = [];
-	const cacheMissExplainedEntryIds = options?.transcript ? new Set<string>() : undefined;
 	const cacheResets = options?.transcript ? new CacheResetTracker() : undefined;
+	const cacheMissReasonsAt: (string | undefined)[] = [];
+	const cacheMissReasonsByEntryId = options?.transcript ? new Map<string, string>() : undefined;
+	const transcriptEntryIds: (string | undefined)[] = [];
 
 	const pushMessage = (msg: AgentMessage, entryId?: string) => {
 		messages.push(msg);
 		if (!cacheResets) return;
-		const explained = cacheResets.trackMessage(msg);
-		cacheMissExplainedAt.push(explained);
-		if (explained && entryId !== undefined) cacheMissExplainedEntryIds?.add(entryId);
+		transcriptEntryIds.push(entryId);
+		cacheResets.trackMessage(msg);
+		const reason = msg.role === "assistant" ? cacheResets.lastReason : undefined;
+		cacheMissReasonsAt.push(reason);
+		if (reason && entryId !== undefined) cacheMissReasonsByEntryId?.set(entryId, reason);
 	};
 
 	// A rewind persists its report twice: as the branch_summary closing the
@@ -464,6 +458,20 @@ export function buildSessionContext(
 
 	const appendMessage = (entry: SessionEntry) => {
 		if (notes && entry.id === notes.entryId) notesAt = messages.length;
+		if (
+			options?.transcript &&
+			entry.type === "branch_summary" &&
+			isRecord(entry.details) &&
+			entry.details.kind === DISCARDED_ENTRY_BRANCH_MARKER &&
+			typeof entry.details.discardedEntryId === "string"
+		) {
+			const discarded = byId.get(entry.details.discardedEntryId);
+			if (discarded?.type === "message" && discarded.message.role === "assistant") {
+				const usage = discarded.message.usage;
+				if (usage.input + usage.cacheRead + usage.cacheWrite + usage.output > 0)
+					pushMessage(discarded.message, discarded.id);
+			}
+		}
 		cacheResets?.observeEntry(entry);
 		if (entry.type === "message") {
 			if (
@@ -484,9 +492,9 @@ export function buildSessionContext(
 				return;
 			}
 			const message = customMessageEntryMessage(entry);
-			if (message) pushMessage(message);
+			if (message) pushMessage(message, entry.id);
 		} else if (entry.type === "branch_summary" && entry.summary && !rewindSummaryIds.has(entry.id)) {
-			pushMessage(createBranchSummaryMessage(entry.summary, entry.fromId, entry.timestamp));
+			pushMessage(createBranchSummaryMessage(entry.summary, entry.fromId, entry.timestamp), entry.id);
 		}
 	};
 
@@ -858,9 +866,9 @@ export function buildSessionContext(
 
 	return {
 		messages,
-		cacheMissExplainedAt: options?.transcript ? cacheMissExplainedAt : undefined,
-		cacheMissExplainedEntryIds,
-		nextCacheMissExplained: cacheResets?.pendingReset,
+		cacheMissReasonsAt: options?.transcript ? cacheMissReasonsAt : undefined,
+		cacheMissReasonsByEntryId,
+		transcriptEntryIds: options?.transcript ? transcriptEntryIds : undefined,
 		thinkingLevel,
 		configuredThinkingLevel,
 		serviceTier,

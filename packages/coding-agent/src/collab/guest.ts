@@ -522,7 +522,7 @@ export class CollabGuestLink {
 			...pending.header,
 			id: this.#replicaId,
 			parentSession: pending.header.id,
-			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(pending.header),
+			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(pending.header, pending.entries),
 		};
 		const lines = [header, ...pending.entries].map(entry => JSON.stringify(entry)).join("\n");
 		const storage = new FileSessionStorage();

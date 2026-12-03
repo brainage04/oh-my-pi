@@ -21,6 +21,7 @@ import {
 	type TranscriptSessionContextOptions,
 } from "./session-context";
 import type { SessionManager } from "./session-manager";
+import { providerPromptCacheKeyRetired } from "./session-entries";
 
 import {
 	cfgModelLoopGuardCheckAssistantContent,
@@ -29,6 +30,12 @@ import {
 	cfgProvidersOpenrouterVariant,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
+
+export function inheritedProviderPromptCacheKey(sessionManager: SessionManager): string | undefined {
+	const key = sessionManager.getHeader()?.providerPromptCacheKey;
+	if (key === undefined) return undefined;
+	return providerPromptCacheKeyRetired(sessionManager.getEntries(), sessionManager.getSessionId()) ? undefined : key;
+}
 
 type NormalizableContentBlock = AssistantMessage["content"][number] | TextContent | ImageContent;
 
@@ -58,6 +65,50 @@ export class SessionProviderBoundary {
 
 	constructor(host: SessionProviderBoundaryHost) {
 		this.#host = host;
+	}
+
+	requestCacheState(
+		payload: unknown,
+		model: Model,
+	): {
+		thinkingConfigDigest?: string | null;
+		effortConfigDigest?: string | null;
+		cacheKeyDigest?: string;
+		anthropicSpeed?: "fast" | "standard";
+	} {
+		if (!isRecord(payload)) return {};
+		let config: unknown;
+		let effortConfigDigest: string | null | undefined;
+		switch (model.api) {
+			case "anthropic-messages":
+				if ((model as Model<"anthropic-messages">).compat.bedrockMessagesApi) return {};
+				config = [
+					isRecord(payload.thinking) ? (payload.thinking.type ?? null) : null,
+					isRecord(payload.thinking) ? (payload.thinking.budget_tokens ?? null) : null,
+				];
+				effortConfigDigest =
+					isRecord(payload.output_config) && payload.output_config.effort !== undefined
+						? Bun.hash.wyhash(JSON.stringify(payload.output_config.effort)).toString(16)
+						: null;
+				break;
+			case "openai-responses":
+				return { cacheKeyDigest: Bun.hash.wyhash(JSON.stringify(payload.prompt_cache_key ?? null)).toString(16) };
+			case "openai-codex-responses":
+				return {
+					thinkingConfigDigest:
+						isRecord(payload.reasoning) && payload.reasoning.effort !== undefined
+							? Bun.hash.wyhash(JSON.stringify(payload.reasoning.effort)).toString(16)
+							: null,
+					cacheKeyDigest: Bun.hash.wyhash(JSON.stringify(payload.prompt_cache_key ?? null)).toString(16),
+				};
+			default:
+				return {};
+		}
+		return {
+			thinkingConfigDigest: Bun.hash.wyhash(JSON.stringify(config)).toString(16),
+			effortConfigDigest,
+			anthropicSpeed: payload.speed === "fast" ? "fast" : "standard",
+		};
 	}
 
 	/**

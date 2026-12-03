@@ -70,6 +70,7 @@ import type { FleetView } from "../../fleet/types";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;
+const ATTEMPT_COST_DECIMALS = 6;
 
 /** Media from one grouped read, whether it returned image bytes, a file path, or both. */
 export interface ToolResultMedia {
@@ -535,6 +536,19 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const rewound = (): boolean => flag(model.rewound, false);
 	const actions = (): boolean => flag(model.actions, false);
 	const usage = (): TurnUsageSummary | undefined => read(model.turnUsage);
+	const billedAttempt = (): string | undefined => {
+		const current = reply()?.answer;
+		if (!current || !flag(model.finalized, false)) return undefined;
+		const usage = current.usage;
+		if (!(usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.cost.total > 0))
+			return undefined;
+		const empty = !current.content.some(
+			block => hasVisibleText(block) || block.type === "toolCall" || block.type === "image",
+		);
+		if (!empty && current.stopReason !== "aborted") return undefined;
+		const label = current.stopReason === "aborted" ? "Aborted attempt" : "No visible response";
+		return usage.cost.total > 0 ? `${label} · $${usage.cost.total.toFixed(ATTEMPT_COST_DECIMALS)}` : label;
+	};
 	const slots = computed(() => [...parts().keys()], { equals: sameSlots });
 	const thinkingDots = (): { tokens: number; rate: number } | undefined => {
 		const current = reply();
@@ -608,6 +622,12 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					/>
 				)}
 			</For>
+			{() => {
+				const attempt = billedAttempt();
+				return (
+					attempt && <text key="billed-attempt" role="omp.marker.billed-attempt" text={attempt} tone="muted" />
+				);
+			}}
 			{() => {
 				const info = read(model.servedModelMismatch);
 				return info && <ServedModelMarker info={info} />;
