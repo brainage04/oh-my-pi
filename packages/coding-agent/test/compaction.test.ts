@@ -813,7 +813,7 @@ describe("buildSessionContext", () => {
 		});
 		expect(transcript.messages.map(m => m.role)).toEqual(["user", "compactionSummary", "user"]);
 		expect(transcript.messages[1]).toMatchObject({ summary: expect.stringContaining("Second summary") });
-		expect(transcript.cacheMissExplainedAt).toEqual([false, false, false]);
+		expect(transcript.cacheMissReasonsAt).toEqual([undefined, undefined, undefined]);
 	});
 
 	it("keeps kept turns visible when collapsing a remote (OpenAI) compaction", () => {

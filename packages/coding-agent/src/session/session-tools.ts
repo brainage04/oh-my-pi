@@ -10,6 +10,7 @@ import {
 	wireToolsHash,
 } from "@oh-my-pi/pi-agent-core";
 import { type Model, toolWireSchema } from "@oh-my-pi/pi-ai";
+import { normalizeSystemPrompts } from "@oh-my-pi/pi-ai/utils";
 import {
 	isRecord,
 	logger,
@@ -104,6 +105,7 @@ import { recordToolApprovalRequested, recordToolApprovalResolved } from "./tool-
 import { resolveToolWireName } from "../utils/tool-wire-name";
 import type { CustomMessage } from "./messages";
 import { SESSION_AGENT_NOTICE_TYPE } from "./queued-messages";
+import { PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, type SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { carriesToolChanges } from "@oh-my-pi/pi-ai/utils/tool-carry";
 import { cfgApplyToolChangesImmediately } from "./context-settings";
@@ -699,6 +701,9 @@ export class SessionTools {
 	 * out ({@link markHeadSent}) or its run ends without sending it ({@link clearHeadInFlight}).
 	 */
 	#inFlightHead: { modelKey: string; promptHash: string; foldedAtSeq: number } | undefined;
+	#requestCacheStateScan:
+		| { branch: readonly SessionEntry[]; scanned: number; data: Record<string, unknown> | undefined }
+		| undefined;
 	/**
 	 * Tool commands the model has already been told are mounted.
 	 * Seeded lazily from persisted history on resume (see
@@ -2271,6 +2276,7 @@ export class SessionTools {
 	 */
 	restartHeads(restored: PersistedHead | undefined): void {
 		this.#heads.clear();
+		this.#requestCacheStateScan = undefined;
 		this.#headDrift = true;
 		this.#restartSeq = this.#host.forcedSeq();
 		const model = this.#host.model();
@@ -2279,6 +2285,64 @@ export class SessionTools {
 			return;
 		}
 		this.#adoptPersistedHead(restored);
+	}
+
+	clearRequestCacheStateScan(): void {
+		this.#requestCacheStateScan = undefined;
+	}
+
+	recordProviderRequestCacheState(
+		prompt: string[],
+		thinkingConfigDigest?: string | null,
+		cacheKeyDigest?: string,
+		effortConfigDigest?: string | null,
+		anthropicSpeed?: "fast" | "standard",
+		openaiTier?: string | null,
+		requestPrompt?: string[] | null,
+	): void {
+		const digest =
+			requestPrompt === null ? undefined : systemPromptHash(normalizeSystemPrompts(requestPrompt ?? prompt));
+		const hookOverride = prompt === this.#lastTurnSystemPromptOverride?.prompt;
+		const branch = this.#host.sessionManager.getBranchView();
+		let scan = this.#requestCacheStateScan;
+		if (scan?.branch !== branch) {
+			scan = { branch, scanned: 0, data: undefined };
+			for (let index = branch.length - 1; index >= 0; index--) {
+				const entry = branch[index];
+				if (entry.type !== "custom" || entry.customType !== PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE) continue;
+				scan.data = isRecord(entry.data) ? entry.data : undefined;
+				break;
+			}
+		} else {
+			for (let index = scan.scanned; index < branch.length; index++) {
+				const entry = branch[index];
+				if (entry.type === "custom" && entry.customType === PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE) {
+					scan.data = isRecord(entry.data) ? entry.data : undefined;
+				}
+			}
+		}
+		scan.scanned = branch.length;
+		this.#requestCacheStateScan = scan;
+		if (
+			scan.data?.systemPromptDigest === (digest ?? null) &&
+			scan.data.hookOverride === hookOverride &&
+			(thinkingConfigDigest === undefined || scan.data.thinkingConfigDigest === thinkingConfigDigest) &&
+			(cacheKeyDigest === undefined || scan.data.cacheKeyDigest === cacheKeyDigest) &&
+			(effortConfigDigest === undefined || scan.data.effortConfigDigest === effortConfigDigest) &&
+			(anthropicSpeed === undefined || scan.data.anthropicSpeed === anthropicSpeed) &&
+			scan.data.openaiTier === openaiTier
+		) {
+			return;
+		}
+		this.#host.sessionManager.appendCustomEntry(PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, {
+			systemPromptDigest: digest ?? null,
+			hookOverride,
+			...(thinkingConfigDigest !== undefined && { thinkingConfigDigest }),
+			...(cacheKeyDigest !== undefined && { cacheKeyDigest }),
+			...(effortConfigDigest !== undefined && { effortConfigDigest }),
+			...(anthropicSpeed !== undefined && { anthropicSpeed }),
+			...(openaiTier !== undefined && { openaiTier }),
+		});
 	}
 
 	/**

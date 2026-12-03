@@ -72,6 +72,8 @@ import {
 } from "../../../session/transcript/thinking-display";
 import {
 	assistantShowsError,
+	assistantAttemptStatus,
+	assistantUsageIsBilled,
 	resolveAssistantErrorPresentation,
 } from "../../../session/transcript/transcript-render-helpers";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
@@ -96,6 +98,7 @@ import type { FleetView } from "../../fleet/types";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;
+const ATTEMPT_COST_DECIMALS = 6;
 
 /** Media from one grouped read, whether it returned image bytes, a file path, or both. */
 export interface ToolResultMedia {
@@ -679,6 +682,16 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const rewound = (): boolean => flag(model.rewound, false);
 	const actions = (): boolean => flag(model.actions, false);
 	const usage = (): TurnUsageSummary | undefined => read(model.turnUsage);
+	const billedAttempt = (): string | undefined => {
+		const current = reply()?.raw;
+		if (!current || !flag(model.finalized, false)) return undefined;
+		const usage = current.usage;
+		if (!assistantUsageIsBilled(usage) && usage.cost.total <= 0) return undefined;
+		const status = assistantAttemptStatus(current);
+		if (status === null) return undefined;
+		const label = status === "aborted" ? "Aborted attempt" : "No visible response";
+		return usage.cost.total > 0 ? `${label} · $${usage.cost.total.toFixed(ATTEMPT_COST_DECIMALS)}` : label;
+	};
 	const slots = computed(() => [...parts().keys()], { equals: sameSlots });
 	const thinkingDots = (): { tokens: number; rate: number } | undefined => {
 		const current = reply();
@@ -770,6 +783,12 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				expanded={requestFold.expanded}
 				actions={actions}
 			/>
+			{() => {
+				const attempt = billedAttempt();
+				return (
+					attempt && <text key="billed-attempt" role="omp.marker.billed-attempt" text={attempt} tone="muted" />
+				);
+			}}
 			{() => {
 				const info = read(model.servedModelMismatch);
 				return info && <ServedModelMarker info={info} />;

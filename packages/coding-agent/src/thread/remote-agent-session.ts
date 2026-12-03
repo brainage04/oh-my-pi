@@ -107,6 +107,7 @@ import {
 import type { CustomEntry, SessionEntry } from "../session/session-entries";
 import { recordPredictionAcceptance, recordPredictionOffers } from "../session/session-index";
 import { conversationTip, lastModelChangeRole, SessionEntryIndex } from "../session/session-manager";
+import { CacheResetTracker } from "../session/transcript/cache-reset-tracker";
 import type { AgentDefinition } from "../task/types";
 import type { WorkPoolYieldItem } from "../task/workpool-yield";
 import { USER_TODO_EDIT_CUSTOM_TYPE } from "../tools/todo";
@@ -325,6 +326,7 @@ export class RemoteAgentSession implements AgentViewSession {
 	#streamBase: AgentMessage | undefined;
 	#entries: SessionEntry[] = [];
 	readonly #entryIndex = new SessionEntryIndex();
+	#cacheResetTracker: CacheResetTracker | undefined;
 	/** Custom entries appended here and not yet echoed back by the home worker. */
 	readonly #provisional = new Set<SessionEntry>();
 	#provisionalSeq = 0;
@@ -396,6 +398,12 @@ export class RemoteAgentSession implements AgentViewSession {
 			getEntries: () => [...this.#entries],
 			getBranch: fromId => this.#entryIndex.pathTo(fromId),
 			getLeafId: () => this.#entryIndex.leafId(),
+			getCacheMissReason: message => {
+				(this.#cacheResetTracker ??= new CacheResetTracker()).sync(this.#entryIndex.branchView(), id =>
+					this.#entryIndex.get(id),
+				);
+				return this.#cacheResetTracker.reasonFor(message);
+			},
 			getCompactionCount: () => this.#entryIndex.compactionCount(),
 			getAssistantCacheStatistics: () => this.#entryIndex.assistantCacheUsage(),
 			getConversationTip: () => conversationTip(this.#entries, this.#entryIndex.branchView()),
