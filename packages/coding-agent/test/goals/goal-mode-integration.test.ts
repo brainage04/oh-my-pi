@@ -5,14 +5,17 @@ import type { AssistantMessage, ImageContent } from "@oh-my-pi/pi-ai";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { resetSettingsForTest, settings, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { cfgGoalEnabled } from "@oh-my-pi/pi-coding-agent/goals/settings";
 import { GoalTool } from "@oh-my-pi/pi-coding-agent/goals/tools/goal-tool";
+import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+import { cfgDisplayCacheMissMarker } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { normalizeCustomMessagePayload, SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { isTranscriptEntry } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { BUILTIN_MODE_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-modes";
 import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
@@ -22,6 +25,13 @@ import { initTheme } from "../../src/ui/theme/service";
 import { createAssistantMessage, createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { createModeTerminal } from "../helpers/mode-terminal";
 import { getTestModel } from "../helpers/model-fixtures";
+import { assistant, emit } from "../helpers/t-coding-agen-1";
+import { blockText, transcriptText } from "../helpers/transcript-text";
+
+const CACHE_MARKER_FOOTPRINT = 10_000;
+const CACHE_MARKER_IDLE_GAP_MS = 5 * 60 * 60 * 1000;
+const CACHE_MARKER_WIDTH = 120;
+const CACHE_MARKER_LABEL = "cache miss ·";
 
 interface InputWaiter {
 	done: Promise<void>;
@@ -125,6 +135,146 @@ describe("InteractiveMode goal mode integration", () => {
 		const selector = vi.spyOn(mode, "showHookSelector").mockResolvedValueOnce("Pause");
 		await mode.handleGoalModeCommand();
 		return selector;
+	}
+
+	it.each(["entry", "exit"] as const)(
+		"explains the live goal %s reset and preserves later genuine misses",
+		async transition => {
+			await initMode();
+			cfgDisplayCacheMissMarker.set(session.settings, true);
+			cfgDisplayCacheMissMarker.set(settings, true);
+			if (transition === "exit") await startGoal();
+			const controller = new EventController(mode);
+			const message = (text: string, timestamp: number, warm: boolean) =>
+				assistant(text, {
+					provider: "openai-codex",
+					model: "gpt-6.1-sol",
+					timestamp,
+					usage: {
+						...assistant().usage,
+						input: warm ? 1 : CACHE_MARKER_FOOTPRINT,
+						cacheRead: warm ? CACHE_MARKER_FOOTPRINT : 0,
+						totalTokens: warm ? CACHE_MARKER_FOOTPRINT + 1 : CACHE_MARKER_FOOTPRINT,
+					},
+				});
+			const finish = async (reply: AssistantMessage) => {
+				session.sessionManager.appendMessage(reply);
+				await emit(controller, "message_start", { message: reply });
+				await emit(controller, "message_end", { message: reply });
+			};
+			const replicaText = () => {
+				const replica = mode.createTranscriptReplica(
+					session.sessionManager.getBranch().filter(isTranscriptEntry),
+					false,
+				);
+				try {
+					return replica
+						.blocks()
+						.map(block => blockText(block, CACHE_MARKER_WIDTH))
+						.join("\n");
+				} finally {
+					replica.dispose();
+				}
+			};
+			await finish(message("Warm reply", 1, true));
+			if (transition === "entry") await startGoal();
+			else await pauseGoal();
+			const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
+			await finish(message("Reply after goal transition", firstColdTimestamp, false));
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).toContain("cache miss · Prompt mode changed");
+			mode.shell.transcript.clear();
+			mode.renderSessionContext(session.buildTranscriptSessionContext());
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).toContain("cache miss · Prompt mode changed");
+			expect(replicaText()).toContain("cache miss · Prompt mode changed");
+
+			await finish(message("Cache warmed again", firstColdTimestamp + 1, true));
+			await finish(
+				message("Reply after another idle gap", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false),
+			);
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(2);
+			mode.shell.transcript.clear();
+			mode.renderSessionContext(session.buildTranscriptSessionContext());
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(2);
+			expect(replicaText().split(CACHE_MARKER_LABEL).length - 1).toBe(2);
+		},
+	);
+
+	for (const transition of ["active pause", "paused drop"] as const) {
+		it.each(["live", "full replay", "collapsed replay", "replica"] as const)(
+			`renders the goal ${transition} cache boundary in %s and detects a later idle miss`,
+			async surface => {
+				await initMode();
+				cfgDisplayCacheMissMarker.set(session.settings, true);
+				cfgDisplayCacheMissMarker.set(settings, true);
+				await startGoal();
+				if (transition === "paused drop") await pauseGoal();
+				const controller = new EventController(mode);
+				const finish = async (text: string, timestamp: number, warm: boolean) => {
+					const reply = assistant(text, {
+						provider: "openai-codex",
+						model: "gpt-6.1-sol",
+						timestamp,
+						usage: {
+							...assistant().usage,
+							input: warm ? 1 : CACHE_MARKER_FOOTPRINT,
+							cacheRead: warm ? CACHE_MARKER_FOOTPRINT : 0,
+							totalTokens: warm ? CACHE_MARKER_FOOTPRINT + 1 : CACHE_MARKER_FOOTPRINT,
+						},
+					});
+					session.sessionManager.appendMessage(reply);
+					await emit(controller, "message_start", { message: reply });
+					await emit(controller, "message_end", { message: reply });
+				};
+				const markerCount = () => {
+					if (surface === "replica") {
+						const replica = mode.createTranscriptReplica(
+							session.sessionManager.getBranch().filter(isTranscriptEntry),
+							false,
+						);
+						try {
+							return (
+								replica
+									.blocks()
+									.map(block => blockText(block, CACHE_MARKER_WIDTH))
+									.join("\n")
+									.split(CACHE_MARKER_LABEL).length - 1
+							);
+						} finally {
+							replica.dispose();
+						}
+					}
+					if (surface !== "live") {
+						mode.shell.transcript.clear();
+						mode.renderSessionContext(
+							session.buildTranscriptSessionContext({
+								collapseCompactedHistory: surface === "collapsed replay",
+							}),
+						);
+					}
+					return transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1;
+				};
+
+				await finish("The first review is complete.", 1, true);
+				if (transition === "active pause") {
+					await pauseGoal();
+				} else {
+					vi.spyOn(mode, "showHookSelector").mockResolvedValueOnce("Drop");
+					vi.spyOn(mode, "showHookConfirm").mockResolvedValueOnce(true);
+					await executeBuiltinSlashCommand("/goal", { ctx: mode });
+				}
+				expect(session.sessionManager.buildSessionContext().mode).toBe(
+					transition === "active pause" ? "goal_paused" : "none",
+				);
+				const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
+				await finish("The second review is complete.", firstColdTimestamp, false);
+				const expectedMarkers = 1;
+				expect(markerCount()).toBe(expectedMarkers);
+
+				await finish("The third review is complete.", firstColdTimestamp + 1, true);
+				await finish("The final review is complete.", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false);
+				expect(markerCount()).toBe(expectedMarkers + 1);
+			},
+		);
 	}
 
 	/** Replace the composer's pending images/links in place (they are read-only references). */

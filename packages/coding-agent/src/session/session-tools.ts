@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Agent, AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
 import type { Model } from "@oh-my-pi/pi-ai";
+import { normalizeSystemPrompts } from "@oh-my-pi/pi-ai/utils";
 import { resolveDelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
 import { isRecord, logger, prompt, stringProperty, structuredCloneJSON, untilAborted } from "@oh-my-pi/pi-utils";
 import { reset as resetCapabilities } from "../capability";
@@ -88,7 +89,7 @@ import { matchModelPattern } from "../utils/model-patterns";
 import { resolveToolWireName } from "../utils/tool-wire-name";
 import type { CustomMessage } from "./messages";
 import { SESSION_AGENT_NOTICE_TYPE } from "./queued-messages";
-import type { SessionEntry } from "./session-entries";
+import { PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, type SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { cfgDisabledExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import {
@@ -527,6 +528,9 @@ export class SessionTools {
 	 * the same array scans just the appended entries.
 	 */
 	#recordedDigestScan: { branch: readonly SessionEntry[]; scanned: number; digest: string | undefined } | undefined;
+	#requestCacheStateScan:
+		| { branch: readonly SessionEntry[]; scanned: number; data: Record<string, unknown> | undefined }
+		| undefined;
 	/** {@link currentPromptDigest} for the base prompt array it hashed. */
 	#currentPromptDigest: { base: readonly string[]; digest: string } | undefined;
 	/**
@@ -2086,6 +2090,60 @@ export class SessionTools {
 		this.#capturedPromptDigest = systemPromptDigest(this.baseOfSystemPrompt(prompt));
 	}
 
+	recordProviderRequestCacheState(
+		prompt: string[],
+		thinkingConfigDigest?: string | null,
+		cacheKeyDigest?: string,
+		effortConfigDigest?: string | null,
+		anthropicSpeed?: "fast" | "standard",
+		openaiTier?: string | null,
+		requestPrompt?: string[] | null,
+	): void {
+		const digest =
+			requestPrompt === null ? undefined : systemPromptDigest(normalizeSystemPrompts(requestPrompt ?? prompt));
+		const hookOverride = prompt === this.#lastTurnSystemPromptOverride?.prompt;
+		const branch = this.#host.sessionManager.getBranchView();
+		let scan = this.#requestCacheStateScan;
+		if (scan?.branch !== branch) {
+			scan = { branch, scanned: 0, data: undefined };
+			for (let index = branch.length - 1; index >= 0; index--) {
+				const entry = branch[index];
+				if (entry.type !== "custom" || entry.customType !== PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE) continue;
+				scan.data = isRecord(entry.data) ? entry.data : undefined;
+				break;
+			}
+		} else {
+			for (let index = scan.scanned; index < branch.length; index++) {
+				const entry = branch[index];
+				if (entry.type === "custom" && entry.customType === PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE) {
+					scan.data = isRecord(entry.data) ? entry.data : undefined;
+				}
+			}
+		}
+		scan.scanned = branch.length;
+		this.#requestCacheStateScan = scan;
+		if (
+			scan.data?.systemPromptDigest === (digest ?? null) &&
+			scan.data.hookOverride === hookOverride &&
+			(thinkingConfigDigest === undefined || scan.data.thinkingConfigDigest === thinkingConfigDigest) &&
+			(cacheKeyDigest === undefined || scan.data.cacheKeyDigest === cacheKeyDigest) &&
+			(effortConfigDigest === undefined || scan.data.effortConfigDigest === effortConfigDigest) &&
+			(anthropicSpeed === undefined || scan.data.anthropicSpeed === anthropicSpeed) &&
+			scan.data.openaiTier === openaiTier
+		) {
+			return;
+		}
+		this.#host.sessionManager.appendCustomEntry(PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, {
+			systemPromptDigest: digest ?? null,
+			hookOverride,
+			...(thinkingConfigDigest !== undefined && { thinkingConfigDigest }),
+			...(cacheKeyDigest !== undefined && { cacheKeyDigest }),
+			...(effortConfigDigest !== undefined && { effortConfigDigest }),
+			...(anthropicSpeed !== undefined && { anthropicSpeed }),
+			...(openaiTier !== undefined && { openaiTier }),
+		});
+	}
+
 	/**
 	 * Called synchronously when a primary reply ends. A reply carrying provider
 	 * output was produced under the last captured prompt; one without (a call
@@ -2126,6 +2184,7 @@ export class SessionTools {
 	releaseRestoredTranscript(): void {
 		this.#restoredTranscript = undefined;
 		this.#recordedDigestScan = undefined;
+		this.#requestCacheStateScan = undefined;
 	}
 
 	/**

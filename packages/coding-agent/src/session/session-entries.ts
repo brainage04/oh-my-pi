@@ -11,6 +11,7 @@ import type {
 	TextContent,
 	Usage,
 } from "@oh-my-pi/pi-ai";
+import { isRecord } from "@oh-my-pi/pi-utils";
 import type { CacheRetentionSettingValue } from "../config/cache-retention";
 import type { AiuTotals } from "./aiu-billing";
 import type { StructuredSubagentSchemaMode } from "../task/task-details";
@@ -21,6 +22,21 @@ import type { RetryFallbackRole } from "./retry-fallback-chains";
 import type { RuntimeIdentity } from "./runtime-identity";
 
 export const CURRENT_SESSION_VERSION = 3;
+export const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
+export const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
+export const PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE = "provider-request-cache-state";
+export const TTSR_CONTEXT_REMOVED_CUSTOM_TYPE = "ttsr-context-removed";
+export const PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE = "provider-prompt-cache-key-retired";
+
+export function providerPromptCacheKeyRetired(entries: readonly SessionEntry[], sessionId: string): boolean {
+	return entries.some(
+		entry =>
+			entry.type === "custom" &&
+			entry.customType === PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE &&
+			isRecord(entry.data) &&
+			entry.data.sessionId === sessionId,
+	);
+}
 
 export const SESSION_TITLE_SLOT_BYTES = 256;
 
@@ -357,6 +373,7 @@ export interface CompactionEntry<T = unknown> extends CoreCompactionEntry<T>, Se
 
 export interface BranchSummaryEntry<T = unknown> extends CoreBranchSummaryEntry<T>, SessionEntryBase {
 	type: "branch_summary";
+	cacheHistoryChanged?: boolean;
 }
 
 /**

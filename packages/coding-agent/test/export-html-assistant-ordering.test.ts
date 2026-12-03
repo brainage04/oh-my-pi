@@ -287,3 +287,48 @@ describe("HTML export assistant content ordering", () => {
 		expect(inPath(rendered)).toEqual([true, true, false]);
 	});
 });
+
+describe("HTML export billed attempts", () => {
+	test.each(["stop", "aborted"])("shows a billed empty %s in the transcript and sidebar", stopReason => {
+		const attempt = messageEntry("attempt", null, {
+			role: "assistant",
+			content: [{ type: "thinking", thinking: "", thinkingSignature: "provider-signature" }, text(" ")],
+			stopReason,
+			usage: {
+				input: 12000,
+				output: 4,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 12004,
+				cost: { input: 0.03, output: 0.000064, cacheRead: 0, cacheWrite: 0, total: 0.030064 },
+			},
+		});
+		const next = messageEntry("next", "attempt", { role: "user", content: "Continue" });
+		const rendered = renderExportViewer([attempt, next], "next");
+		const card = rendered.document.querySelector(".assistant-message")!;
+		expect(card.textContent).toContain(stopReason === "aborted" ? "Aborted" : "No visible response");
+		expect(card.textContent).toContain("$0.030064");
+		expect(sidebar(rendered).some(label => label.includes("assistant:"))).toBe(true);
+	});
+
+	test("shows premium-only empty attempts in the transcript and sidebar", () => {
+		const attempt = messageEntry("attempt", null, {
+			role: "assistant",
+			content: [],
+			stopReason: "stop",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				premiumRequests: 1,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		});
+		const next = messageEntry("next", "attempt", { role: "user", content: "Continue" });
+		const rendered = renderExportViewer([attempt, next], "next");
+		expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("No visible response");
+		expect(sidebar(rendered).some(label => label.includes("assistant:"))).toBe(true);
+	});
+});

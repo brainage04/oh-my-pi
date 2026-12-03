@@ -206,12 +206,18 @@ describe("discarding a failed turn on a long session", () => {
 		}
 	});
 
-	it("re-appends a metadata child on the kept chain", async () => {
+	it.each([false, true])("re-appends metadata without overriding a newer sampling snapshot (%s)", async superseded => {
 		const failedId = appendFailedTurn();
 		// A metadata child of the failed turn, as a tier change during a retried
 		// turn would be: it must stay on the chain without touching the failed
 		// entry's persisted parent links.
+		const sampling = { temperature: 0.5 };
+		manager.appendSamplingChange(sampling);
+		const samplingId = manager.getEntries().at(-1)?.id;
 		const tierId = manager.appendServiceTierChange(null);
+		const latestSampling = superseded ? { temperature: 0.75 } : sampling;
+		if (superseded) manager.appendSamplingChange(latestSampling);
+		const latestSamplingId = manager.getEntries().at(-1)?.id;
 		await manager.flush();
 		const parentId = branchToParentOf(failedId);
 
@@ -232,6 +238,52 @@ describe("discarding a failed turn on a long session", () => {
 			// The original entries stay in the journal, off the branch.
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: failedId }));
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: tierId }));
+			expect(manager.getSamplingOverrides()).toEqual(latestSampling);
+			expect(reloaded.getSamplingOverrides()).toEqual(latestSampling);
+			expect(reloaded.getEntries().find(entry => entry.id === samplingId)).toMatchObject({
+				type: "sampling_change",
+				activeLeafId: failedId,
+			});
+			if (superseded) {
+				expect(reloaded.getEntries().find(entry => entry.id === latestSamplingId)).toMatchObject({
+					type: "sampling_change",
+					activeLeafId: tierId,
+					sampling: latestSampling,
+				});
+			} else {
+				expect(reloaded.getEntries().filter(entry => entry.type === "sampling_change").at(-1)).toMatchObject({
+					activeLeafId: parentId,
+					parentId,
+					sampling,
+				});
+			}
+		} finally {
+			await reloaded.close();
+		}
+	});
+
+	it("keeps premium-only billed attempts in the transcript after discard and reload", async () => {
+		const failedId = manager.appendMessage({
+			role: "assistant",
+			content: [],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			stopReason: "error",
+			errorMessage: "Provider stopped",
+			timestamp: Date.now(),
+			usage: { ...USAGE, input: 0, output: 0, totalTokens: 0, premiumRequests: 1 },
+		});
+		branchToParentOf(failedId);
+		await manager.discardEntryDurably(failedId);
+		const reloaded = await SessionManager.open(sessionFile, tempDir.path());
+		try {
+			const attempt = expect.objectContaining({
+				role: "assistant",
+				usage: expect.objectContaining({ premiumRequests: 1 }),
+			});
+			expect(reloaded.buildSessionContext({ transcript: true }).messages).toContainEqual(attempt);
+			expect(reloaded.buildSessionContext().messages).not.toContainEqual(attempt);
 		} finally {
 			await reloaded.close();
 		}

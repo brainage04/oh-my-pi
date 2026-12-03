@@ -1212,6 +1212,7 @@ describe("openai-codex streaming", () => {
 		});
 
 		expect(result.serviceTier).toBe(recorded);
+		expect(result.reportedServiceTier).toBe(echoed);
 		expect(result.usage.cost.input).toBeCloseTo(input, 12);
 		expect(result.usage.cost.output).toBeCloseTo(output, 12);
 		if (premiumRequests !== undefined) expect(result.usage.premiumRequests).toBe(premiumRequests);
@@ -1903,6 +1904,7 @@ describe("openai-codex streaming", () => {
 		expect(ws.requests[0]?.service_tier).toBe("flex");
 		// The `default` echo resolves to the flex tier the hook sent: standard rates times 0.5.
 		expect(result.serviceTier).toBe("flex");
+		expect(result.reportedServiceTier).toBe("default");
 		expect(result.usage.cost.input).toBeCloseTo(0.0000025, 12);
 		expect(result.usage.cost.output).toBeCloseTo(0.000003, 12);
 		expect(result.usage.premiumRequests).toBe(0);

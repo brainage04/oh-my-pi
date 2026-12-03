@@ -181,6 +181,7 @@ import { type FileSlashCommand, loadSlashCommands as loadSlashCommandsInternal }
 import type { HindsightSessionStateApi } from "./hindsight/state";
 import { LocalProtocolHandler, type LocalProtocolOptions, outRepliesActive } from "./internal-urls";
 import { onJudgeRejection } from "./judgment";
+import { inheritedProviderPromptCacheKey } from "./session/session-provider-boundary";
 import { holdSharedLsp } from "./lsp/client";
 import { trackPerfSession } from "./perf/sampler";
 import { holdSharedMcp } from "./mcp/host/access";
@@ -2440,7 +2441,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 	const inheritedPromptCacheKey =
 		forkCacheShapeChanged || taskPromptCacheKey !== undefined
 			? undefined
-			: sessionManager.getHeader()?.providerPromptCacheKey;
+			: inheritedProviderPromptCacheKey(sessionManager);
 	const providerPromptCacheKey =
 		taskPromptCacheKey !== undefined && options.providerPromptCacheKeySource === "fork"
 			? undefined
@@ -5587,9 +5588,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					...merged,
 					...request.instrument(merged),
 					...(fallbackCreditRedemption !== undefined ? { fallbackCreditRedemption } : {}),
-					onPayload: (payload, payloadModel, signal) => {
+					onPayload: async (payload, payloadModel, signal) => {
+						const replacement = await onPayload?.(payload, payloadModel, signal);
 						session.markPromptCacheDispatched(context);
-						return onPayload?.(payload, payloadModel, signal);
+						return replacement;
+					},
+					onRequestPayload: (payload, payloadModel) => {
+						merged.onRequestPayload?.(payload, payloadModel);
+						session.recordProviderRequestCacheState(context.systemPrompt ?? [], payload, payloadModel);
 					},
 				});
 				// A request that waited for a provider slot is checked again when it goes out.

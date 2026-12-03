@@ -2481,15 +2481,7 @@ export class EventController {
 				errorMessage = resolveAbortLabel(this.ctx.streamingMessage, this.ctx.viewSession.retryAttempt);
 				this.ctx.streamingMessage.errorMessage = errorMessage;
 			}
-			const displayMessage: AssistantMessage = silentlyAborted
-				? {
-						// Silence the streaming render by downgrading stopReason to "stop" for
-						// display only — does NOT mutate the persisted message's stopReason
-						// (the structural SilentAbort flag drives replay-side suppression).
-						...this.ctx.streamingMessage,
-						stopReason: "stop",
-					}
-				: this.ctx.streamingMessage;
+			const displayMessage = this.ctx.streamingMessage;
 			const displayTimeline = splitAssistantMessageToolTimeline(displayMessage);
 			const linkTargets = await refreshAssistantMessageLinkTargets(this.ctx, [displayMessage]);
 			if (generation !== this.#dispatchGeneration || this.ctx.streaming !== streaming) return;
@@ -2544,15 +2536,19 @@ export class EventController {
 				// poll cannot be displaced anymore — freeze it in place.
 				this.#resolveDisplaceablePoll();
 			}
-			// Surface a prompt-cache invalidation: if the previous turn cached a
-			// meaningful prefix and this request read none of it back, flag the turn.
 			const usage = event.message.usage;
-			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
+			if (assistantUsageIsBilled(usage)) {
+				const previous = this.ctx.lastAssistantMessage;
 				if (cfgDisplayCacheMissMarker.get(settings)) {
-					const invalidation = detectCacheInvalidation(this.ctx.lastAssistantUsage, usage);
+					const invalidation = detectCacheInvalidation(
+						previous?.usage,
+						usage,
+						previous && event.message.timestamp - previous.timestamp,
+						this.ctx.viewSession.sessionManager.getCacheMissReason(event.message),
+					);
 					if (invalidation) streaming.cacheInvalidation.set(invalidation);
 				}
-				this.ctx.lastAssistantUsage = usage;
+				this.ctx.lastAssistantMessage = event.message;
 			}
 			streaming.servedModelMismatch.set(this.ctx.servedModelTracker.check(event.message));
 			streaming.finalized.set(true);
@@ -3365,7 +3361,7 @@ export class EventController {
 				}
 				this.ctx.showWarning(event.errorMessage);
 			} else if (!event.skipped) {
-				this.ctx.lastAssistantUsage = undefined;
+				this.ctx.lastAssistantMessage = undefined;
 				this.ctx.rebuildChatFromMessages();
 				this.ctx.statusLine.refresh();
 				this.ctx.showStatus("Auto-shake completed");
@@ -3377,7 +3373,7 @@ export class EventController {
 			this.ctx.showWarning(event.errorMessage);
 		} else if (isHandoffAction) {
 			this.ctx.clearTransientSessionUi();
-			this.ctx.lastAssistantUsage = undefined;
+			this.ctx.lastAssistantMessage = undefined;
 			await this.ctx.renderInitialMessages();
 			this.ctx.statusLine.refresh();
 			await this.ctx.reloadTodos();

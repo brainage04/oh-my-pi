@@ -63,11 +63,13 @@ import {
 	type SessionContext,
 	snapcompactHistoryBlockOptions,
 } from "./session-context";
+import { CacheResetTracker } from "./transcript/cache-reset-tracker";
 import {
 	type BranchSummaryEntry,
 	type CompactionEntry,
 	type CredentialPinEntry,
 	CURRENT_SESSION_VERSION,
+	DISCARDED_ENTRY_BRANCH_MARKER,
 	type CustomEntry,
 	type CustomMessageEntry,
 	EPHEMERAL_MODEL_CHANGE_ROLE,
@@ -85,6 +87,7 @@ import {
 	isAutomaticForkTrigger,
 	type SessionForkTrigger,
 	parseSessionOrigin,
+	providerPromptCacheKeyRetired,
 	type ResetBoundaryEntry,
 	type SamplingChangeEntry,
 	type SamplingOverrides,
@@ -171,7 +174,6 @@ import {
 
 const JSONL_SUFFIX_LENGTH = ".jsonl".length;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
-const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
 
 /** Whether `entry` is the branch marker `discardEntryDurably` wrote for `entryId`. */
 function isDiscardMarkerFor(entry: SessionEntry, entryId: string): boolean {
@@ -1211,6 +1213,7 @@ export class SessionManager {
 	 * `undefined` until first needed, `null` when it could not be created.
 	 */
 	#cold: ColdStore | null | undefined;
+	#cacheResetTracker: CacheResetTracker | undefined;
 
 	/** File reflects all current entries; appends can go incrementally. */
 	#fileIsCurrent = false;
@@ -1641,7 +1644,7 @@ export class SessionManager {
 			parentSession: previousSessionId,
 			continuationOf: previousSessionId,
 			...carried,
-			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
+			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header, this.#entries),
 		};
 		this.#closeWriterEventually();
 		this.#sessionFile = to;
@@ -3200,7 +3203,7 @@ export class SessionManager {
 			additionalDirectories: this.#additionalDirectories.length > 0 ? [...this.#additionalDirectories] : undefined,
 			parentSession: parentSessionId,
 			forkTrigger: "fork",
-			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
+			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header, this.#entries),
 			taskPromptCacheKey: this.#header.taskPromptCacheKey,
 			inheritedThroughEntryId: inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
 			forkBaseline: subagentTree && this.#forkBaseline(subagentTree),
@@ -4793,6 +4796,11 @@ export class SessionManager {
 		return this.#index.branchView();
 	}
 
+	getCacheMissReason(message: SessionMessageEntry["message"]): string | undefined {
+		(this.#cacheResetTracker ??= new CacheResetTracker()).sync(this.getBranchView(), id => this.#index.get(id));
+		return this.#cacheResetTracker.reasonFor(message);
+	}
+
 	/**
 	 * Build the session context (LLM messages), or — with `{ transcript: true }` —
 	 * the full-history display transcript, from the current leaf path.
@@ -4834,8 +4842,15 @@ export class SessionManager {
 		return this.#header;
 	}
 
-	static getInheritedProviderPromptCacheKey(header: SessionHeader | undefined): string | undefined {
-		return header?.taskPromptCacheKey !== undefined ? undefined : (header?.providerPromptCacheKey ?? header?.id);
+	static getInheritedProviderPromptCacheKey(
+		header: SessionHeader | undefined,
+		entries: readonly SessionEntry[],
+	): string | undefined {
+		if (header?.taskPromptCacheKey !== undefined) return undefined;
+		if (!header) return undefined;
+		return providerPromptCacheKeyRetired(entries, header.id)
+			? header.id
+			: (header.providerPromptCacheKey ?? header.id);
 	}
 
 	/** Seed automatic affinity without turning a legacy fork identity into an explicit override. */
@@ -4941,8 +4956,10 @@ export class SessionManager {
 		let leafId = entry.parentId;
 		if (canReparentChildren) {
 			this.#setLeaf(leafId);
+			const latestSamplingId = this.#entries.findLast(candidate => candidate.type === "sampling_change")?.id;
 			for (const child of children) {
-				if (child.type === "sampling_change") this.appendSamplingChange(child.sampling);
+				if (child.type === "sampling_change" && child.id === latestSamplingId)
+					this.appendSamplingChange(child.sampling);
 				else if (child.type === "service_tier_change") leafId = this.appendServiceTierChange(child.serviceTier);
 			}
 		}
@@ -4957,6 +4974,15 @@ export class SessionManager {
 
 	/** Like branch(), but also records a branch_summary of the abandoned path. */
 	branchWithSummary(branchFromId: string | null, summary: string, details?: unknown, fromExtension?: boolean): string {
+		const previousBranch = this.#index.branchView();
+		const retainedIndex = branchFromId === null ? -1 : previousBranch.findIndex(entry => entry.id === branchFromId);
+		const cacheHistoryChanged = previousBranch.some(
+			(entry, index) =>
+				index > retainedIndex &&
+				entry.type === "message" &&
+				entry.message.role === "assistant" &&
+				entry.message.usage.input + entry.message.usage.cacheRead + entry.message.usage.cacheWrite > 0,
+		);
 		if (branchFromId === null) this.resetLeaf();
 		else this.branch(branchFromId);
 		const entry: BranchSummaryEntry = {
@@ -4969,6 +4995,7 @@ export class SessionManager {
 			summary,
 			details,
 			fromExtension,
+			cacheHistoryChanged,
 		};
 		this.#recordEntry(entry);
 		return entry.id;
@@ -5036,7 +5063,7 @@ export class SessionManager {
 				: {}),
 			// Keep the source's cache affinity, as full forks do; a Task sibling candidate is
 			// discarded on partial sessions (see the catalog rules README).
-			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
+			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header, this.#entries),
 			additionalDirectories: this.#additionalDirectories.length > 0 ? [...this.#additionalDirectories] : undefined,
 			inheritedThroughEntryId: inheritedMarkerWithin(
 				entriesToKeep,
@@ -5206,7 +5233,7 @@ export class SessionManager {
 			{
 				parentSession: sourceHeader?.id,
 				forkTrigger: options?.trigger ?? "fork",
-				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
+				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader, history),
 				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
 				sessionId: options?.sessionId,
 			},

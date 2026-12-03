@@ -47,6 +47,7 @@
     }
 
     [hidden] { display: none !important; }
+    .attempt-usage { color: var(--muted); }
     button, input, select { font: inherit; }
     button, a { touch-action: manipulation; }
     pre, code, kbd { font-family: var(--font-mono); }

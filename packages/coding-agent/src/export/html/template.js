@@ -308,6 +308,20 @@
         return false;
       }
 
+      const ATTEMPT_COST_DECIMALS = 6;
+
+      function hasAttemptUsage(msg) {
+        const usage = msg.usage;
+        return usage && (usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.premiumRequests > 0 || usage.cost?.total > 0);
+      }
+
+      function isEmptyAttempt(msg) {
+        return !msg.content.some(block =>
+          (block.type === 'text' && canonicalizeMessage(block.text)) ||
+          (block.type === 'thinking' && block.narration && canonicalizeMessage(block.thinking)) ||
+          block.type === 'toolCall' || block.type === 'image');
+      }
+
       function extractContent(content) {
         if (typeof content === 'string') return content;
         if (Array.isArray(content)) {
@@ -370,12 +384,11 @@
           // Always show current leaf
           if (isCurrentLeaf) return true;
 
-          // Hide assistant messages with only tool calls (no text) unless error/aborted
           if (entry.type === 'message' && entry.message.role === 'assistant') {
             const msg = entry.message;
             const hasText = hasTextContent(msg.content);
             const isErrorOrAborted = msg.stopReason && msg.stopReason !== 'stop' && msg.stopReason !== 'toolUse';
-            if (!hasText && !isErrorOrAborted) return false;
+            if (!hasText && !isErrorOrAborted && !(hasAttemptUsage(msg) && isEmptyAttempt(msg))) return false;
           }
 
           // Apply filter mode
@@ -1199,9 +1212,15 @@
             }
 
             if (msg.stopReason === 'aborted') {
-              html += '<div class="error-text">Aborted</div>';
+              if (!hasAttemptUsage(msg)) html += '<div class="error-text">Aborted</div>';
             } else if (msg.stopReason === 'error') {
               html += `<div class="error-text">Error: ${escapeHtml(msg.errorMessage || 'Unknown error')}</div>`;
+            }
+
+            if (hasAttemptUsage(msg) && (isEmptyAttempt(msg) || msg.stopReason === 'aborted')) {
+              const label = msg.stopReason === 'aborted' ? 'Aborted attempt' : 'No visible response';
+              const cost = msg.usage.cost?.total;
+              html += `<div class="attempt-usage">${label}${cost > 0 ? ` · $${cost.toFixed(ATTEMPT_COST_DECIMALS)}` : ''}</div>`;
             }
 
             html += '</div>';
