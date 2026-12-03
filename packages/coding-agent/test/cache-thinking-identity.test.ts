@@ -248,7 +248,9 @@ describe("thinking changes and effective cache identity", () => {
 			const rebuilt = manager.buildSessionContext({ transcript: true });
 			expect(rebuilt.thinkingLevel).toBe(originalLevel);
 			expect(rebuilt.configuredThinkingLevel).toBe(originalLevel);
-			expect(rebuilt.nextCacheMissExplained).toBe(true);
+			expect(manager.getCacheMissReason(turn(false, IDLE_MS + 1))).toBe(
+				"Effective prompt cache key changed (accounting boundary)",
+			);
 
 			const coldId = manager.appendMessage(turn(false, IDLE_MS + 1));
 			await manager.flush();
@@ -266,7 +268,9 @@ describe("thinking changes and effective cache identity", () => {
 					const context = view.buildSessionContext({ transcript: true, collapseCompactedHistory });
 					expect(context.thinkingLevel).toBe(originalLevel);
 					expect(context.configuredThinkingLevel).toBe(originalLevel);
-					expect(context.cacheMissExplainedEntryIds?.has(coldId)).toBe(true);
+					expect(context.cacheMissReasonsByEntryId?.get(coldId)).toBe(
+						"Effective prompt cache key changed (accounting boundary)",
+					);
 					const ctx = createInteractiveModeContext({
 						sessionManager: view,
 						session: { buildTranscriptSessionContext: () => context },
