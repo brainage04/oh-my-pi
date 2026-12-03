@@ -51,10 +51,10 @@ describe("detectCacheInvalidation", () => {
 		expect(detectCacheInvalidation(prev, current, FIVE_HOURS_MS)).toBeUndefined();
 	});
 
-	it("flags implicit-cache loss after idle without a previous warm read", () => {
-		expect(detectCacheInvalidation(usage({ input: 125_164 }), usage({ input: 127_378 }), FIVE_HOURS_MS)).toEqual({
-			reprocessedTokens: 127_378,
-		});
+	it("does not flag implicit-cache loss without a previous warm read", () => {
+		expect(
+			detectCacheInvalidation(usage({ input: 125_164 }), usage({ input: 127_378 }), FIVE_HOURS_MS),
+		).toBeUndefined();
 	});
 
 	it("requires more than thirty minutes of idle time", () => {
@@ -75,12 +75,12 @@ describe("detectCacheInvalidation", () => {
 
 	it("requires meaningful prior and uncached current footprints after idle", () => {
 		expect(
-			detectCacheInvalidation(usage({ input: 2_047 }), usage({ input: 127_378 }), FIVE_HOURS_MS),
+			detectCacheInvalidation(usage({ cacheRead: 2_047 }), usage({ input: 127_378 }), FIVE_HOURS_MS),
 		).toBeUndefined();
 		expect(
-			detectCacheInvalidation(usage({ input: 127_378 }), usage({ input: 2_047 }), FIVE_HOURS_MS),
+			detectCacheInvalidation(usage({ cacheRead: 127_378 }), usage({ input: 2_047 }), FIVE_HOURS_MS),
 		).toBeUndefined();
-		expect(detectCacheInvalidation(usage({ input: 2_048 }), usage({ input: 2_048 }), FIVE_HOURS_MS)).toEqual({
+		expect(detectCacheInvalidation(usage({ cacheRead: 2_048 }), usage({ input: 2_048 }), FIVE_HOURS_MS)).toEqual({
 			reprocessedTokens: 2_048,
 		});
 	});

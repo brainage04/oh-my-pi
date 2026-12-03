@@ -11,6 +11,7 @@
  */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { type Signal, signal } from "@oh-my-pi/pi-tui";
+import { buildSessionContext } from "../../session/session-context";
 import { getAssistantMessageLinkTargets } from "../../session/transcript/link-targets";
 import { ServedModelTracker } from "../../session/transcript/served-model-marker";
 import {
@@ -129,7 +130,20 @@ export class TranscriptReplica {
 			const message = transcriptEntryMessage(entry);
 			if (message) replayed.push({ entry, message });
 		}
-		const steps = host.replaySteps(target, { messages: replayed.map(item => item.message), clipped });
+		const leafId = entries.at(-1)?.id;
+		const context = buildSessionContext(mode.viewSession.sessionManager.getBranch(leafId), leafId, undefined, {
+			transcript: true,
+		});
+		const explained = new WeakSet<AgentMessage>();
+		for (let i = 0; i < context.messages.length; i++) {
+			if (context.cacheMissExplainedAt?.[i]) explained.add(context.messages[i]!);
+		}
+		const steps = host.replaySteps(target, {
+			messages: replayed.map(item => item.message),
+			cacheMissExplainedAt: replayed.map(item => explained.has(item.message)),
+			nextCacheMissExplained: context.nextCacheMissExplained,
+			clipped,
+		});
 		const turns: MutableTurn[] = [];
 		const seen = new Set<TranscriptBlock>();
 		for (const { entry, message } of replayed) {
