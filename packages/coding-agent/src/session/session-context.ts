@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { customMessageEntryMessage, isUserRequestEntry, textContent } from "./transcript/transcript-entry";
+import { assistantUsageIsBilled } from "./transcript/transcript-render-helpers";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import { diagnosticTranscriptMessage } from "./diagnostic-transcript";
 import {
@@ -39,12 +40,14 @@ import { isEvalStateContext } from "../eval/state";
 import retainedPromptsTemplate from "../prompts/system/retained-prompts.md" with { type: "text" };
 import {
 	type CompactionEntry,
+	DISCARDED_ENTRY_BRANCH_MARKER,
 	type CustomMessageEntry,
 	EPHEMERAL_MODEL_CHANGE_ROLE,
 	resolveSessionLeafId,
 	type SessionEntry,
 	type SessionMessageEntry,
 } from "./session-entries";
+import { CacheResetTracker } from "./transcript/cache-reset-tracker";
 
 // #4470 crash artifacts had legacy frames (no shape metadata) with 17 frames,
 // ~306k archive chars, and ~1.5M truncated chars. Current snapcompact frames
@@ -183,18 +186,9 @@ export interface SessionContext {
 	mode: string;
 	/** Mode-specific data from the last mode_change entry */
 	modeData?: Record<string, unknown>;
-	/**
-	 * Array parallel to messages, indicating which assistant turns should
-	 * have their prompt-cache misses suppressed/explained (because a model,
-	 * compaction, or plan-mode transition directly preceded them).
-	 * Only populated in transcript mode.
-	 */
-	cacheMissExplainedAt?: boolean[];
-	/**
-	 * A model/compaction/plan-mode reset follows the last assistant turn, so the
-	 * next live turn's prompt-cache miss is explained. Only set in transcript mode.
-	 */
-	nextCacheMissExplained?: boolean;
+	cacheMissReasonsAt?: (string | undefined)[];
+	cacheMissReasonsByEntryId?: ReadonlyMap<string, string>;
+	transcriptEntryIds?: (string | undefined)[];
 }
 
 /** Lists session model strings to try when restoring, in fallback order. */
@@ -585,39 +579,19 @@ export function buildBranchContext(
 	// 2. Emit kept messages (from firstKeptEntryId up to compaction)
 	// 3. Emit messages after compaction
 	const messages: AgentMessage[] = [];
-	const cacheMissExplainedAt: boolean[] = [];
-	let pendingReset = false;
-	let currentMode = "none";
-	let lastAssistantModel: string | undefined;
+	const cacheResets = options?.transcript ? new CacheResetTracker() : undefined;
+	const cacheMissReasonsAt: (string | undefined)[] = [];
+	const cacheMissReasonsByEntryId = options?.transcript ? new Map<string, string>() : undefined;
+	const transcriptEntryIds: (string | undefined)[] = [];
 
-	const handleEntryResetTracking = (entry: SessionEntry) => {
-		if (entry.type === "compaction") {
-			pendingReset = true;
-		} else if (entry.type === "model_change") {
-			pendingReset = true;
-		} else if (entry.type === "mode_change") {
-			const isPlanTransition = (entry.mode === "plan") !== (currentMode === "plan");
-			if (isPlanTransition) {
-				pendingReset = true;
-			}
-			currentMode = entry.mode;
-		}
-	};
-
-	const trackMessageCacheState = (msg: AgentMessage): boolean => {
-		if (msg.role !== "assistant") return false;
-		const currentModel = `${msg.provider}/${msg.model}`;
-		const modelChanged = lastAssistantModel !== undefined && lastAssistantModel !== currentModel;
-		lastAssistantModel = currentModel;
-		const cacheMissExplained = pendingReset || modelChanged;
-		pendingReset = false;
-		return cacheMissExplained;
-	};
-
-	const pushMessage = (msg: AgentMessage) => {
+	const pushMessage = (msg: AgentMessage, entryId?: string) => {
 		messages.push(msg);
-		if (!options?.transcript) return;
-		cacheMissExplainedAt.push(trackMessageCacheState(msg));
+		if (!cacheResets) return;
+		transcriptEntryIds.push(entryId);
+		cacheResets.trackMessage(msg);
+		const reason = msg.role === "assistant" ? cacheResets.lastReason : undefined;
+		cacheMissReasonsAt.push(reason);
+		if (reason && entryId !== undefined) cacheMissReasonsByEntryId?.set(entryId, reason);
 	};
 
 	// A rewind persists its report twice: as the branch_summary closing the
@@ -647,7 +621,19 @@ export function buildBranchContext(
 
 	const appendMessage = (entry: SessionEntry) => {
 		if (notes && entry.id === notes.entryId) notesAt = messages.length;
-		handleEntryResetTracking(entry);
+		if (
+			options?.transcript &&
+			entry.type === "branch_summary" &&
+			isRecord(entry.details) &&
+			entry.details.kind === DISCARDED_ENTRY_BRANCH_MARKER &&
+			typeof entry.details.discardedEntryId === "string"
+		) {
+			const discarded = byId.get(entry.details.discardedEntryId);
+			if (discarded?.type === "message" && discarded.message.role === "assistant") {
+				if (assistantUsageIsBilled(discarded.message.usage)) pushMessage(discarded.message, discarded.id);
+			}
+		}
+		cacheResets?.observeEntry(entry);
 		if (entry.type === "message") {
 			if (
 				!options?.transcript &&
@@ -656,7 +642,7 @@ export function buildBranchContext(
 			) {
 				return;
 			}
-			pushMessage(entry.message);
+			pushMessage(entry.message, entry.id);
 		} else if (entry.type === "custom_message") {
 			if (
 				!options?.transcript &&
@@ -679,7 +665,7 @@ export function buildBranchContext(
 				}
 			}
 			const message = customMessageEntryMessage(entry);
-			if (message) pushMessage(message);
+			if (message) pushMessage(message, entry.id);
 		} else if (
 			options?.transcript &&
 			entry.type === "custom" &&
@@ -687,9 +673,9 @@ export function buildBranchContext(
 			isRecord(entry.data) &&
 			isIdleCompactionMarkerInfo(entry.data.marker)
 		) {
-			pushMessage(createCompactionMarker(entry.data.marker, entry.timestamp));
+			pushMessage(createCompactionMarker(entry.data.marker, entry.timestamp), entry.id);
 		} else if (entry.type === "branch_summary" && entry.summary && !rewindSummaryIds.has(entry.id)) {
-			pushMessage(createBranchSummaryMessage(entry.summary, entry.fromId, entry.timestamp));
+			pushMessage(createBranchSummaryMessage(entry.summary, entry.fromId, entry.timestamp), entry.id);
 		}
 	};
 
@@ -701,7 +687,7 @@ export function buildBranchContext(
 		// the same compaction point and supersedes its source entry below.
 		for (let index = 0; index < path.length; index++) {
 			const entry = path[index];
-			handleEntryResetTracking(entry);
+			cacheResets?.observeEntry(entry);
 			if (entry.type === "compaction") {
 				const replacement = path[index + 1];
 				if (
@@ -752,6 +738,8 @@ export function buildBranchContext(
 		// (and its kept tail) too, so only genuinely post-reset entries emit; a
 		// boundary before the latest compaction is superseded by it (the
 		// `else if (compaction)` branch below handles that case via this guard).
+		cacheResets?.seed(path, resetBoundaryIdx);
+		cacheResets?.observeEntry(path[resetBoundaryIdx]);
 		for (let i = resetBoundaryIdx + 1; i < path.length; i++) {
 			appendMessage(path[i]);
 		}
@@ -789,6 +777,7 @@ export function buildBranchContext(
 					  snapshotIdx < compactionIdx
 					? snapshotIdx + 1
 					: compactionIdx;
+		cacheResets?.seed(path, retainedStart);
 		let historyRewriteAt: number | undefined;
 		if (anthropicPayload !== undefined) {
 			const firstRetained = path[retainedStart < compactionIdx ? retainedStart : compactionIdx + 1];
@@ -918,8 +907,8 @@ export function buildBranchContext(
 					if (i < displayStartIdx) {
 						// Hidden assistants still consume pending resets and update the
 						// previous-model state exactly as they do in the visible walk.
-						handleEntryResetTracking(entry);
-						if (entry.type === "message") trackMessageCacheState(entry.message);
+						cacheResets?.observeEntry(entry);
+						if (entry.type === "message") cacheResets?.trackMessage(entry.message);
 						continue;
 					}
 					appendMessage(entry);
@@ -934,7 +923,7 @@ export function buildBranchContext(
 		// the live region where Ctrl+O can expand it. Reset tracking fires
 		// here so the first post-compaction assistant turn — not a kept
 		// pre-compaction one — is marked as a cache miss.
-		if (options?.transcript) handleEntryResetTracking(compaction);
+		cacheResets?.observeEntry(compaction);
 		if (options?.transcript) {
 			pushMessage(compactionSummaryMsg);
 		}
@@ -1079,8 +1068,9 @@ export function buildBranchContext(
 	return {
 		messages:
 			options?.transcript && options.diagnosticTranscript ? messages.map(diagnosticTranscriptMessage) : messages,
-		cacheMissExplainedAt: options?.transcript ? cacheMissExplainedAt : undefined,
-		nextCacheMissExplained: options?.transcript ? pendingReset : undefined,
+		cacheMissReasonsAt: options?.transcript ? cacheMissReasonsAt : undefined,
+		cacheMissReasonsByEntryId,
+		transcriptEntryIds: options?.transcript ? transcriptEntryIds : undefined,
 		thinkingLevel,
 		configuredThinkingLevel,
 		serviceTier,

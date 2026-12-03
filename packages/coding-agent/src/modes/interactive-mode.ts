@@ -966,7 +966,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	isBtwMode = false;
 	streaming: AssistantView | undefined = undefined;
 	streamingMessage: AssistantMessage | undefined = undefined;
-	lastAssistantUsage: Usage | undefined = undefined;
+	lastAssistantMessage: AssistantMessage | undefined = undefined;
 	servedModelTracker = new ServedModelTracker();
 	get working(): WorkingKind | undefined {
 		return this.#working.kind;
@@ -1681,7 +1681,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.streaming = undefined;
 		this.streamingMessage = undefined;
-		this.lastAssistantUsage = undefined;
+		this.lastAssistantMessage = undefined;
 		this.servedModelTracker = new ServedModelTracker();
 		this.pendingTools.clear();
 		this.syncComposerState();
@@ -4863,8 +4863,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		this.planModePlanFilePath = planFilePath;
 		this.planModeEnabled = true;
-		// The system prompt changes: suppress the predictable cache-miss marker on the next turn.
-		this.lastAssistantUsage = undefined;
 
 		// Plan mode state lands before the tool partition (it decides how `propose` is presented).
 		const previousPlanModeState = this.session.getPlanModeState();
@@ -4982,8 +4980,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.session.setPlanProposalHandler?.(null);
 		this.planModeEnabled = false;
-		// The system prompt changes: suppress the predictable cache-miss marker on the next turn.
-		this.lastAssistantUsage = undefined;
 		this.planModePlanFilePath = undefined;
 		this.#planModePreviousToolPresentation = undefined;
 		if (!approval) this.#planModeHasEntered = false;
@@ -5829,8 +5825,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#vibeModePreviousTools = previousTools;
 			this.#vibeModeOwnerScope = ownerScope;
 			this.vibeModeEnabled = true;
-			// The injected context changes: suppress the predictable cache-miss marker on the next turn.
-			this.lastAssistantUsage = undefined;
 			this.session.setVibeModeState({ enabled: true });
 			if (this.session.isStreaming) await this.session.sendVibeModeContext({ deliverAs: "steer" });
 			this.#updateVibeModeStatus();
@@ -5861,7 +5855,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.vibeModeEnabled = false;
 		this.#vibeModePreviousTools = undefined;
 		this.#vibeModeOwnerScope = undefined;
-		this.lastAssistantUsage = undefined;
 		this.#updateVibeModeStatus();
 		this.showStatus(
 			killed > 0
@@ -7056,7 +7049,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#presenter.presentAssistant(message, options);
 	}
 
-	createTranscriptReplica(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica {
+	createTranscriptReplica(
+		entries: readonly TranscriptEntryLike[],
+		clipped: boolean,
+		contextLeafId?: string,
+	): TranscriptReplica {
 		return new TranscriptReplica(
 			{
 				mode: this,
@@ -7067,6 +7064,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 			entries,
 			clipped,
+			contextLeafId,
 		);
 	}
 

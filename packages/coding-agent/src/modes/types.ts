@@ -722,11 +722,10 @@ export interface InteractiveModeContext {
 	streaming: AssistantView | undefined;
 	streamingMessage: AssistantMessage | undefined;
 	/**
-	 * Usage of the most recently rendered assistant turn, used to detect a
-	 * prompt-cache invalidation on the next turn (cache footprint collapse).
+	 * Most recently rendered assistant turn with billed prompt usage.
 	 * Reseeded by `renderSessionContext` on every rebuild/session switch.
 	 */
-	lastAssistantUsage: Usage | undefined;
+	lastAssistantMessage: AssistantMessage | undefined;
 	/**
 	 * Remembers which (requested → served) model substitutions this transcript
 	 * has already flagged, so the served-model divider appears once per pair.
@@ -810,7 +809,11 @@ export interface InteractiveModeContext {
 	 * rewind page's turns). `clipped`: the entries are a later part of the session, so the run they
 	 * open in may have started above them. Dispose it when the page closes.
 	 */
-	createTranscriptReplica(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica;
+	createTranscriptReplica(
+		entries: readonly TranscriptEntryLike[],
+		clipped: boolean,
+		contextLeafId?: string,
+	): TranscriptReplica;
 	/**
 	 * Mount a tool call's block: a tool card, or a reply block for a built-in `write` to a reply
 	 * URL (`out://`). Wired to the display flags; registers nothing in {@link pendingTools}.

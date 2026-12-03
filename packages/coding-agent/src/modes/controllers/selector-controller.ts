@@ -1553,7 +1553,8 @@ export class SelectorController {
 
 	/** The rewind selector (Esc Esc), its outline on the latest turn, or on entry `startAt` (a turn's Rewind to here…). */
 	async showUserMessageSelector(options?: RewindOpen): Promise<void> {
-		const entries = this.ctx.sessionManager.getBranch().filter(isTranscriptEntry);
+		const branch = this.ctx.sessionManager.getBranch();
+		const entries = branch.filter(isTranscriptEntry);
 		if (!hasRewindPoint(entries)) {
 			this.ctx.showStatus("No messages to branch from");
 			return;
@@ -1581,6 +1582,7 @@ export class SelectorController {
 						RewindSelector({
 							entries,
 							jobResults: jobResults(sessionManager.getEntries()),
+							contextLeafId: branch.at(-1)?.id,
 							siblingPaths: entryId => siblingBranchPaths(branchIndex(), entryId),
 							branchesAt: entryId => forkSiblings(branchIndex(), entryId).length + 1,
 							branchCount: entryId =>
@@ -1588,7 +1590,10 @@ export class SelectorController {
 							...options,
 							terminalRows: () => this.ctx.shell.size().rows,
 							...(native
-								? { replica: (turns, clipped) => this.ctx.createTranscriptReplica(turns, clipped) }
+								? {
+										replica: (turns, clipped, leafId) =>
+											this.ctx.createTranscriptReplica(turns, clipped, leafId),
+									}
 								: {}),
 							onSelect: (entryId, part) =>
 								void this.#rewindTo(entryId, {

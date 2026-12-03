@@ -428,7 +428,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		isBtwMode: false,
 		streaming: undefined,
 		streamingMessage: undefined,
-		lastAssistantUsage: undefined,
+		lastAssistantMessage: undefined,
 		servedModelTracker: new ServedModelTracker(),
 		tokenRate: new TokenRateMeter(text => text.length),
 		optimisticUserMessageSignature: undefined,
