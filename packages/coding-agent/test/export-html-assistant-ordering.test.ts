@@ -295,7 +295,11 @@ describe("HTML export billed attempts", () => {
 			content: [{ type: "thinking", thinking: "", thinkingSignature: "provider-signature" }, text(" ")],
 			stopReason,
 			usage: {
-				input: 12000, output: 4, cacheRead: 0, cacheWrite: 0, totalTokens: 12004,
+				input: 12000,
+				output: 4,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 12004,
 				cost: { input: 0.03, output: 0.000064, cacheRead: 0, cacheWrite: 0, total: 0.030064 },
 			},
 		});

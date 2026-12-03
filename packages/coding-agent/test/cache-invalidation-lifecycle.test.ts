@@ -171,7 +171,23 @@ describe("cache miss lifecycle suppression", () => {
 	});
 
 	it("explains a real branch rewrite on every render path", async () => {
-		await expectRecordedEvent((manager, previousId) => manager.branchWithSummary(previousId, "Rewind summary"));
+		await expectRecordedEvent((manager, previousId) => {
+			manager.appendMessage(turn("Explored reply", true, 2));
+			manager.branchWithSummary(previousId, "Rewind summary");
+		});
+	});
+
+	it("keeps discarded billed attempts visible and immediate in full replay and replicas", async () => {
+		const { ctx, manager, helpers } = fixture();
+		manager.appendMessage(turn("Old warm reply", true, 1));
+		const discardedId = manager.appendMessage(turn("", true, FIVE_HOURS_MS, { content: [] }));
+		await manager.discardEntryDurably(discardedId);
+		manager.appendMessage(turn("Immediate retry", false, FIVE_HOURS_MS + 1));
+		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+		for (const text of [transcriptText(ctx.shell, RENDER_WIDTH), replicaText(ctx, manager)]) {
+			expect(text).toContain("No visible response");
+			expect(text).not.toContain("cache miss");
+		}
 	});
 
 	it("preserves genuine misses after metadata-only discard markers", async () => {
@@ -192,18 +208,21 @@ describe("cache miss lifecycle suppression", () => {
 		});
 	});
 
-	it.each([true, false])("classifies session-init prefix changes, changed=%s", async changesInstructions => {
-		await expectRecordedEvent(
-			manager =>
-				manager.appendSessionInit({
-					systemPrompt: [changesInstructions ? "Changed instructions" : "Stable instructions"],
-					task: "Task",
-					tools: ["read"],
-					workPoolYieldItems: [{ id: "revived-item", index: 0 }],
-				}),
-			{ resets: changesInstructions },
-		);
-	});
+	it.each([true, false])(
+		"keeps unobserved effective session-init prompt changes unknown, changed=%s",
+		async changesInstructions => {
+			await expectRecordedEvent(
+				manager =>
+					manager.appendSessionInit({
+						systemPrompt: [changesInstructions ? "Changed instructions" : "Stable instructions"],
+						task: "Task",
+						tools: ["read"],
+						workPoolYieldItems: [{ id: "revived-item", index: 0 }],
+					}),
+				{ resets: false },
+			);
+		},
+	);
 
 	it("preserves genuine misses when recorded prompt changes normalize to the same request prefix", async () => {
 		await expectRecordedEvent(
@@ -232,7 +251,7 @@ describe("cache miss lifecycle suppression", () => {
 	it.each([
 		{ provider: "openai-codex", model: "another-model" },
 		{ provider: "another-provider", model: "gpt-6.1-sol" },
-	])("keeps model/provider switches silent live, on replay, and in replicas: $provider/$model", async identity => {
+	])("explains model/provider switches live, on replay, and in replicas: $provider/$model", async identity => {
 		const { ctx, manager, helpers, controller } = fixture();
 		const previous = turn("Warm reply", true, 1);
 		const current = turn("Reply on different model", false, FIVE_HOURS_MS + 1, identity);
@@ -240,21 +259,22 @@ describe("cache miss lifecycle suppression", () => {
 			manager.appendMessage(message);
 			await finish(controller, message);
 		}
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · Model changed");
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
-		expect(replicaText(ctx, manager)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · Model changed");
+		expect(replicaText(ctx, manager)).toContain("cache miss · Model changed");
 	});
 
-	it.each(["compaction", "model change"] as const)("keeps an explained %s reset silent in replicas", reset => {
+	it.each(["compaction", "model change"] as const)("shows recorded %s evidence in replicas", reset => {
 		const { ctx, manager, helpers } = fixture();
 		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
 		if (reset === "compaction") manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
 		else manager.appendModelChange("openai-codex/gpt-6.1-sol");
 		manager.appendMessage(turn("Reply after reset", false, FIVE_HOURS_MS + 1));
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
-		expect(replicaText(ctx, manager)).not.toContain("cache miss");
+		const label = reset === "compaction" ? "cache miss · History compacted" : `${CACHE_MISS_LABEL} · unknown`;
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain(label);
+		expect(replicaText(ctx, manager)).toContain(label);
 	});
 
 	it("preserves compaction suppression when a dangling tool call rewrites the assistant", () => {
@@ -319,13 +339,13 @@ describe("cache miss lifecycle suppression", () => {
 		expect(helpers.truncateTranscriptFromMessage(user)).toBe(true);
 		const replacement = turn("Replacement reply", false, FIVE_HOURS_MS + 1);
 		await finish(controller, replacement);
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
 		manager.appendMessage(replacement);
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
 	});
 
-	it("keeps compaction suppression through a zero-usage abort live and on replay", async () => {
+	it("keeps compaction evidence through a zero-usage abort live and on replay", async () => {
 		const { ctx, manager, helpers, controller } = fixture();
 		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
 		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
@@ -341,9 +361,9 @@ describe("cache miss lifecycle suppression", () => {
 			manager.appendMessage(message);
 			await finish(controller, message);
 		}
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain("cache miss");
-		expect(replicaText(ctx, manager)).not.toContain("cache miss");
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
+		expect(replicaText(ctx, manager)).toContain("cache miss · History compacted");
 	});
 });

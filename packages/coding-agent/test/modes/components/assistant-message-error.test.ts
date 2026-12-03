@@ -85,7 +85,10 @@ describe("billed attempts without an answer", () => {
 	it.each(["stop", "aborted"] as const)("shows a billed %s with blank reasoning and text", stopReason => {
 		const lines = settledLines(
 			message(
-				[{ type: "thinking", thinking: "", thinkingSignature: "provider-signature" }, { type: "text", text: " " }],
+				[
+					{ type: "thinking", thinking: "", thinkingSignature: "provider-signature" },
+					{ type: "text", text: " " },
+				],
 				{ stopReason, usage },
 			),
 		).join("\n");
@@ -94,7 +97,9 @@ describe("billed attempts without an answer", () => {
 	});
 
 	it("keeps a billed user interrupt visible even when its abort label is otherwise suppressed", () => {
-		const lines = settledLines(message([], { stopReason: "aborted", errorMessage: "Aborted by user", usage })).join("\n");
+		const lines = settledLines(message([], { stopReason: "aborted", errorMessage: "Aborted by user", usage })).join(
+			"\n",
+		);
 		expect(lines).toContain("Aborted");
 		expect(lines).toContain("$0.030064");
 	});
@@ -109,9 +114,12 @@ describe("billed attempts without an answer", () => {
 	it.each([
 		{ content: [{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "file.txt" } }] },
 		{ content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }] },
-	] satisfies { content: AssistantMessage["content"] }[])("does not call a tool or image response empty", ({ content }) => {
-		expect(settledLines(message(content, { usage })).join("\n")).not.toContain("No visible response");
-	});
+	] satisfies { content: AssistantMessage["content"] }[])(
+		"does not call a tool or image response empty",
+		({ content }) => {
+			expect(settledLines(message(content, { usage })).join("\n")).not.toContain("No visible response");
+		},
+	);
 
 	it("does not label an unbilled empty response", () => {
 		expect(settledLines(message([])).join("\n")).not.toContain("No visible response");

@@ -9,6 +9,7 @@ import type {
 	SessionEntry,
 	SessionMessageEntry,
 } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { CacheResetTracker } from "@oh-my-pi/pi-coding-agent/session/transcript/cache-reset-tracker";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 
 const T = "2025-01-01T00:00:00Z";
@@ -557,25 +558,39 @@ describe("buildSessionContext", () => {
 		];
 
 		it("marks the first post-compaction assistant, not the kept one, as cache miss", () => {
-			const transcript = collapsed([
+			const entries = [
 				...history,
 				msg("6", "5", "user", "after compact"),
 				msg("7", "6", "assistant", "after response"),
-			]);
+			];
+			const transcript = collapsed(entries);
 			expect(roles(transcript)).toEqual(["user", "assistant", "compactionSummary", "user", "assistant"]);
-			expect(transcript.cacheMissExplainedAt).toEqual([false, false, false, false, true]);
-			expect(transcript.nextCacheMissExplained).toBe(false);
+			expect(transcript.cacheMissReasonsAt).toEqual([
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				"History compacted",
+			]);
+			const tracker = new CacheResetTracker();
+			tracker.sync(entries);
+			expect(tracker.reasonFor(asst("8", "7", [{ type: "text", text: "Next reply" }]).message)).toBeUndefined();
 		});
 
 		it("explains the next live turn when compaction ends the path", () => {
-			// The rebuild right after compaction reseeds the live cache baseline from the kept assistant.
-			const transcript = collapsed([
+			const entries = [
 				msg("1", null, "user", "kept question"),
 				msg("2", "1", "assistant", "kept response"),
 				compaction("3", "2", "Compacted", "1"),
 				msg("4", "3", "user", "after compact"),
-			]);
-			expect(transcript.nextCacheMissExplained).toBe(true);
+			];
+			const transcript = collapsed(entries);
+			expect(roles(transcript)).toEqual(["user", "assistant", "compactionSummary", "user"]);
+			const tracker = new CacheResetTracker();
+			tracker.sync(entries);
+			expect(tracker.reasonFor(asst("5", "4", [{ type: "text", text: "Next reply" }]).message)).toBe(
+				"History compacted",
+			);
 		});
 
 		it("collapsed display trims a mid-turn kept head instead of leading with stale fragments", () => {
@@ -656,8 +671,7 @@ describe("buildSessionContext", () => {
 				compaction("7", "6", "Compacted mid-turn", "2"),
 			]);
 			expect(roles(transcript)).toEqual(["user", "assistant", "compactionSummary"]);
-			// The hidden assistant after model_change consumed that reset.
-			expect(transcript.cacheMissExplainedAt).toEqual([false, false, false]);
+			expect(transcript.cacheMissReasonsAt).toEqual([undefined, undefined, undefined]);
 		});
 
 		it("trimmed prefix entries still drive cache-miss reset tracking", () => {
@@ -677,7 +691,14 @@ describe("buildSessionContext", () => {
 				msg("11", "10", "user", "after compact"),
 			]);
 			expect(roles(transcript)).toEqual(["user", "assistant", "user", "assistant", "compactionSummary", "user"]);
-			expect(transcript.cacheMissExplainedAt).toEqual([false, true, false, true, false, false]);
+			expect(transcript.cacheMissReasonsAt).toEqual([
+				undefined,
+				"Prompt mode changed",
+				undefined,
+				"Prompt mode changed",
+				undefined,
+				undefined,
+			]);
 		});
 	});
 
