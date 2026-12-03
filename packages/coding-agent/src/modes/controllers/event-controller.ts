@@ -2163,15 +2163,18 @@ export class EventController {
 				// poll cannot be displaced anymore — freeze it in place.
 				this.#resolveDisplaceablePoll();
 			}
-			// Surface a prompt-cache invalidation: if the previous turn cached a
-			// meaningful prefix and this request read none of it back, flag the turn.
 			const usage = event.message.usage;
 			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
 				if (cfgDisplayCacheMissMarker.get(settings)) {
-					const invalidation = detectCacheInvalidation(this.ctx.lastAssistantUsage, usage);
+					const previous = this.ctx.lastAssistantMessage;
+					const invalidation = detectCacheInvalidation(
+						previous?.usage,
+						usage,
+						previous && event.message.timestamp - previous.timestamp,
+					);
 					if (invalidation) streaming.cacheInvalidation.set(invalidation);
 				}
-				this.ctx.lastAssistantUsage = usage;
+				this.ctx.lastAssistantMessage = event.message;
 			}
 			streaming.servedModelMismatch.set(this.ctx.servedModelTracker.check(event.message));
 			streaming.finalized.set(true);
@@ -2833,7 +2836,7 @@ export class EventController {
 				}
 				this.ctx.showWarning(event.errorMessage);
 			} else if (!event.skipped) {
-				this.ctx.lastAssistantUsage = undefined;
+				this.ctx.lastAssistantMessage = undefined;
 				this.ctx.rebuildChatFromMessages();
 				this.ctx.statusLine.refresh();
 				this.ctx.showStatus("Auto-shake completed");
@@ -2845,7 +2848,7 @@ export class EventController {
 			this.ctx.showWarning(event.errorMessage);
 		} else if (isHandoffAction) {
 			this.ctx.clearTransientSessionUi();
-			this.ctx.lastAssistantUsage = undefined;
+			this.ctx.lastAssistantMessage = undefined;
 			await this.ctx.renderInitialMessages();
 			this.ctx.statusLine.refresh();
 			await this.ctx.reloadTodos();
