@@ -82,6 +82,7 @@ export type ReplayTarget = Pick<
 	| "pendingTools"
 	| "viewSession"
 	| "lastAssistantMessage"
+	| "lastAssistantCacheResetId"
 	| "servedModelTracker"
 	| "statusLine"
 	| "updateEditorBorderColor"
@@ -443,6 +444,7 @@ export class UiHelpers {
 		// Reseed the cache-invalidation baseline: this rebuild re-derives every
 		// turn's marker from usage, and the last turn becomes the live baseline.
 		ctx.lastAssistantMessage = undefined;
+		ctx.lastAssistantCacheResetId = ctx.viewSession.sessionManager.getLastCacheResetId();
 		// Same for the served-model tracker: replaying history re-flags the first
 		// occurrence of each substitution and carries the memory forward live.
 		ctx.servedModelTracker = new ServedModelTracker();
@@ -877,8 +879,6 @@ export class UiHelpers {
 				if (text) ctx.present(() => recapBlock(text));
 			}
 		}
-		// A compaction (or model/plan-mode switch) after the last assistant turn
-		// rewrote the prompt prefix: the next live turn's miss is expected.
 		if (sessionContext.nextCacheMissExplained) ctx.lastAssistantMessage = undefined;
 
 		// Entries still in `pendingTools` are toolCalls whose result never landed
@@ -944,6 +944,7 @@ export class UiHelpers {
 			}
 		}
 		ctx.lastAssistantMessage = baseline;
+		ctx.lastAssistantCacheResetId = ctx.viewSession.sessionManager.getLastCacheResetId();
 		ctx.statusLine.refresh();
 		ctx.updateEditorBorderColor();
 		return true;
@@ -1006,6 +1007,7 @@ export class UiHelpers {
 		const previousTranscriptBlocks = ctx.transcriptBlocks;
 		const previousPendingTools = ctx.pendingTools;
 		const previousLastAssistantMessage = ctx.lastAssistantMessage;
+		const previousLastAssistantCacheResetId = ctx.lastAssistantCacheResetId;
 		const previousServedModelTracker = ctx.servedModelTracker;
 		const renderOptions = { updateFooter: true };
 		let committed = false;
@@ -1078,6 +1080,7 @@ export class UiHelpers {
 				ctx.transcriptBlocks = previousTranscriptBlocks;
 				ctx.pendingTools = previousPendingTools;
 				ctx.lastAssistantMessage = previousLastAssistantMessage;
+				ctx.lastAssistantCacheResetId = previousLastAssistantCacheResetId;
 				ctx.servedModelTracker = previousServedModelTracker;
 			}
 			// A superseded replay leaves the gate closed for the newer one still queued.

@@ -704,6 +704,7 @@ export interface InteractiveModeContext {
 	 * Reseeded by `renderSessionContext` on every rebuild/session switch.
 	 */
 	lastAssistantMessage: AssistantMessage | undefined;
+	lastAssistantCacheResetId: string | undefined;
 	/**
 	 * Remembers which (requested → served) model substitutions this transcript
 	 * has already flagged, so the served-model divider appears once per pair.

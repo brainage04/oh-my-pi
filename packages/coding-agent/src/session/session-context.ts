@@ -34,6 +34,7 @@ import {
 	type SessionEntry,
 	type SessionMessageEntry,
 } from "./session-entries";
+import { CacheResetTracker } from "./transcript/cache-reset-tracker";
 
 // #4470 crash artifacts had legacy frames (no shape metadata) with 17 frames,
 // ~306k archive chars, and ~1.5M truncated chars. Current snapcompact frames
@@ -426,41 +427,12 @@ export function buildSessionContext(
 	const messages: AgentMessage[] = [];
 	const cacheMissExplainedAt: boolean[] = [];
 	const cacheMissExplainedEntryIds = options?.transcript ? new Set<string>() : undefined;
-	let pendingReset = false;
-	let currentMode = "none";
-	let lastAssistantModel: string | undefined;
-
-	const handleEntryResetTracking = (entry: SessionEntry) => {
-		if (
-			entry.type === "compaction" ||
-			entry.type === "model_change" ||
-			entry.type === "reset_boundary" ||
-			entry.type === "branch_summary"
-		) {
-			pendingReset = true;
-		} else if (entry.type === "mode_change") {
-			if (entry.mode !== currentMode) {
-				pendingReset = true;
-			}
-			currentMode = entry.mode;
-		}
-	};
-
-	const trackMessageCacheState = (msg: AgentMessage): boolean => {
-		if (msg.role !== "assistant") return false;
-		if (msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite <= 0) return false;
-		const currentModel = `${msg.provider}/${msg.model}`;
-		const modelChanged = lastAssistantModel !== undefined && lastAssistantModel !== currentModel;
-		lastAssistantModel = currentModel;
-		const cacheMissExplained = pendingReset || modelChanged;
-		pendingReset = false;
-		return cacheMissExplained;
-	};
+	const cacheResets = options?.transcript ? new CacheResetTracker() : undefined;
 
 	const pushMessage = (msg: AgentMessage, entryId?: string) => {
 		messages.push(msg);
-		if (!options?.transcript) return;
-		const explained = trackMessageCacheState(msg);
+		if (!cacheResets) return;
+		const explained = cacheResets.trackMessage(msg);
 		cacheMissExplainedAt.push(explained);
 		if (explained && entryId !== undefined) cacheMissExplainedEntryIds?.add(entryId);
 	};
@@ -492,7 +464,7 @@ export function buildSessionContext(
 
 	const appendMessage = (entry: SessionEntry) => {
 		if (notes && entry.id === notes.entryId) notesAt = messages.length;
-		handleEntryResetTracking(entry);
+		cacheResets?.observeEntry(entry);
 		if (entry.type === "message") {
 			if (
 				!options?.transcript &&
@@ -526,7 +498,7 @@ export function buildSessionContext(
 		// the same compaction point and supersedes its source entry below.
 		for (let index = 0; index < path.length; index++) {
 			const entry = path[index];
-			handleEntryResetTracking(entry);
+			cacheResets?.observeEntry(entry);
 			if (entry.type === "compaction") {
 				const replacement = path[index + 1];
 				if (
@@ -576,6 +548,8 @@ export function buildSessionContext(
 		// (and its kept tail) too, so only genuinely post-reset entries emit; a
 		// boundary before the latest compaction is superseded by it (the
 		// `else if (compaction)` branch below handles that case via this guard).
+		cacheResets?.seed(path, resetBoundaryIdx);
+		cacheResets?.observeEntry(path[resetBoundaryIdx]);
 		for (let i = resetBoundaryIdx + 1; i < path.length; i++) {
 			appendMessage(path[i]);
 		}
@@ -613,6 +587,7 @@ export function buildSessionContext(
 					  snapshotIdx < compactionIdx
 					? snapshotIdx + 1
 					: compactionIdx;
+		cacheResets?.seed(path, retainedStart);
 		let historyRewriteAt: number | undefined;
 		if (anthropicPayload !== undefined) {
 			const firstRetained = path[retainedStart < compactionIdx ? retainedStart : compactionIdx + 1];
@@ -723,8 +698,8 @@ export function buildSessionContext(
 					if (i < displayStartIdx) {
 						// Hidden assistants still consume pending resets and update the
 						// previous-model state exactly as they do in the visible walk.
-						handleEntryResetTracking(entry);
-						if (entry.type === "message") trackMessageCacheState(entry.message);
+						cacheResets?.observeEntry(entry);
+						if (entry.type === "message") cacheResets?.trackMessage(entry.message);
 						continue;
 					}
 					appendMessage(entry);
@@ -739,7 +714,7 @@ export function buildSessionContext(
 		// the live region where Ctrl+O can expand it. Reset tracking fires
 		// here so the first post-compaction assistant turn — not a kept
 		// pre-compaction one — is marked as a cache miss.
-		if (options?.transcript) handleEntryResetTracking(compaction);
+		cacheResets?.observeEntry(compaction);
 		if (options?.transcript) {
 			pushMessage(compactionSummaryMsg);
 		}
@@ -885,7 +860,7 @@ export function buildSessionContext(
 		messages,
 		cacheMissExplainedAt: options?.transcript ? cacheMissExplainedAt : undefined,
 		cacheMissExplainedEntryIds,
-		nextCacheMissExplained: options?.transcript ? pendingReset : undefined,
+		nextCacheMissExplained: cacheResets?.pendingReset,
 		thinkingLevel,
 		configuredThinkingLevel,
 		serviceTier,
