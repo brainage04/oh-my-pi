@@ -431,13 +431,15 @@ export function buildSessionContext(
 	let lastAssistantModel: string | undefined;
 
 	const handleEntryResetTracking = (entry: SessionEntry) => {
-		if (entry.type === "compaction") {
-			pendingReset = true;
-		} else if (entry.type === "model_change") {
+		if (
+			entry.type === "compaction" ||
+			entry.type === "model_change" ||
+			entry.type === "reset_boundary" ||
+			entry.type === "branch_summary"
+		) {
 			pendingReset = true;
 		} else if (entry.type === "mode_change") {
-			const isPlanTransition = (entry.mode === "plan") !== (currentMode === "plan");
-			if (isPlanTransition) {
+			if (entry.mode !== currentMode) {
 				pendingReset = true;
 			}
 			currentMode = entry.mode;
