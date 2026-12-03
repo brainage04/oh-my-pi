@@ -255,15 +255,18 @@ describe("thinking changes and effective cache identity", () => {
 			const reopened = await SessionManager.open(manager.getSessionFile()!);
 			for (const view of [manager, reopened]) {
 				expect(
-					view.getBranch().some(
-						entry => entry.type === "custom" && entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
-					),
+					view
+						.getBranch()
+						.some(
+							entry =>
+								entry.type === "custom" && entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
+						),
 				).toBe(true);
 				for (const collapseCompactedHistory of [false, true]) {
 					const context = view.buildSessionContext({ transcript: true, collapseCompactedHistory });
 					expect(context.thinkingLevel).toBe(originalLevel);
 					expect(context.configuredThinkingLevel).toBe(originalLevel);
-					expect(context.cacheMissExplainedAt?.has(coldId)).toBe(true);
+					expect(context.cacheMissExplainedEntryIds?.has(coldId)).toBe(true);
 					const ctx = createInteractiveModeContext({
 						sessionManager: view,
 						session: { buildTranscriptSessionContext: () => context },
@@ -296,7 +299,7 @@ describe("thinking changes and effective cache identity", () => {
 			const before = session.agent.promptCacheKey ?? session.agent.sessionId;
 			session.setThinkingLevel(AUTO_THINKING);
 			expect(before !== (session.agent.promptCacheKey ?? session.agent.sessionId)).toBe(!sameIdentity);
-			expect(manager.getLeafEntry()).toMatchObject({
+			expect(manager.getBranch().findLast(entry => entry.type === "thinking_level_change")).toMatchObject({
 				type: "thinking_level_change",
 				configured: AUTO_THINKING,
 			});
