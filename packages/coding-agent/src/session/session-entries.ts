@@ -20,6 +20,8 @@ import type { RetryFallbackRole } from "./retry-fallback-chains";
 import type { RuntimeIdentity } from "./runtime-identity";
 
 export const CURRENT_SESSION_VERSION = 3;
+export const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
+export const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
 
 export const SESSION_TITLE_SLOT_BYTES = 256;
 

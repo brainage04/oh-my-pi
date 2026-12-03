@@ -61,11 +61,13 @@ import {
 	type SessionContext,
 	snapcompactHistoryBlockOptions,
 } from "./session-context";
+import { CacheResetTracker } from "./transcript/cache-reset-tracker";
 import {
 	type BranchSummaryEntry,
 	type CompactionEntry,
 	type CredentialPinEntry,
 	CURRENT_SESSION_VERSION,
+	DISCARDED_ENTRY_BRANCH_MARKER,
 	type CustomEntry,
 	type CustomMessageEntry,
 	EPHEMERAL_MODEL_CHANGE_ROLE,
@@ -164,7 +166,6 @@ import {
 
 const JSONL_SUFFIX_LENGTH = ".jsonl".length;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
-const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
 
 /** Whether `entry` is the branch marker `discardEntryDurably` wrote for `entryId`. */
 function isDiscardMarkerFor(entry: SessionEntry, entryId: string): boolean {
@@ -1165,6 +1166,7 @@ export class SessionManager {
 	#hasTitleSlot = true;
 	#entries: SessionEntry[] = [];
 	#index = new SessionEntryIndex();
+	#cacheResetTracker: CacheResetTracker | undefined;
 
 	/** File reflects all current entries; appends can go incrementally. */
 	#fileIsCurrent = false;
@@ -4432,6 +4434,10 @@ export class SessionManager {
 	 */
 	getBranchView(): readonly SessionEntry[] {
 		return this.#index.branchView();
+	}
+
+	getLastCacheResetId(): string | undefined {
+		return (this.#cacheResetTracker ??= new CacheResetTracker()).sync(this.getBranchView());
 	}
 
 	/**

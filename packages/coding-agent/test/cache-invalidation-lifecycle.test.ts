@@ -17,6 +17,7 @@ const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const RENDER_WIDTH = 120;
 const FOOTPRINT = 10_000;
 const CACHE_MISS_LABEL = "cache miss · 10K tokens";
+const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
 
 function turn(
 	text: string,
@@ -204,10 +205,28 @@ describe("cache miss lifecycle suppression", () => {
 		);
 	});
 
+	it("preserves genuine misses when recorded prompt changes normalize to the same request prefix", async () => {
+		await expectRecordedEvent(
+			manager =>
+				manager.appendSessionInit({
+					systemPrompt: ["", "Stable instructions"],
+					task: "Task",
+					tools: ["read"],
+				}),
+			{ resets: false },
+		);
+	});
+
 	it.each([true, false])("classifies effective cache-identity changes, changed=%s", async cacheIdentityChanged => {
-		await expectRecordedEvent(manager => manager.appendThinkingLevelChange("high", "high", cacheIdentityChanged), {
-			resets: cacheIdentityChanged,
-		});
+		await expectRecordedEvent(
+			manager => {
+				if (cacheIdentityChanged) manager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
+				manager.appendThinkingLevelChange("high", "high");
+			},
+			{
+				resets: cacheIdentityChanged,
+			},
+		);
 	});
 
 	it.each([
@@ -260,6 +279,26 @@ describe("cache miss lifecycle suppression", () => {
 		expect(replicaText(ctx, manager, missedId)).toContain(CACHE_MISS_LABEL);
 		manager.branch(missedId);
 		expect(replicaText(ctx, manager, resetId)).not.toContain(CACHE_MISS_LABEL);
+	});
+
+	it("preserves a genuine miss when assistant journaling follows live model rendering", async () => {
+		const { ctx, manager, controller } = fixture();
+		const first = turn("Warm reply on first model", true, 1);
+		const switched = turn("Warm reply on next model", true, first.timestamp + 1, { model: "another-model" });
+		const cold = turn("Reply after idle", false, switched.timestamp + FIVE_HOURS_MS, { model: switched.model });
+		for (const message of [first, switched, cold]) {
+			await finish(controller, message);
+			manager.appendMessage(message);
+		}
+		expect(transcriptText(ctx.shell, RENDER_WIDTH).split(CACHE_MISS_LABEL).length - 1).toBe(1);
+		for (const collapseCompactedHistory of [false, true]) {
+			const replay = fixture(manager);
+			replay.helpers.renderSessionContext(
+				manager.buildSessionContext({ transcript: true, collapseCompactedHistory }),
+			);
+			expect(transcriptText(replay.ctx.shell, RENDER_WIDTH).split(CACHE_MISS_LABEL).length - 1).toBe(1);
+		}
+		expect(replicaText(ctx, manager).split(CACHE_MISS_LABEL).length - 1).toBe(1);
 	});
 
 	it("does not claim cache loss when caching was disabled for two cold Anthropic turns", () => {
