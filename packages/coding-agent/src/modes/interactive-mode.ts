@@ -6503,7 +6503,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#presenter.presentAssistant(message, options);
 	}
 
-	createTranscriptReplica(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica {
+	createTranscriptReplica(
+		entries: readonly TranscriptEntryLike[],
+		clipped: boolean,
+		contextLeafId?: string,
+	): TranscriptReplica {
 		return new TranscriptReplica(
 			{
 				mode: this,
@@ -6514,6 +6518,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 			entries,
 			clipped,
+			contextLeafId,
 		);
 	}
 

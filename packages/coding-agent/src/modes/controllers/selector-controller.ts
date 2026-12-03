@@ -1487,7 +1487,8 @@ export class SelectorController {
 
 	/** The rewind selector (Esc Esc), its outline on the latest turn, or on entry `startAt` (a turn's Rewind to here…). */
 	async showUserMessageSelector(startAt?: string): Promise<void> {
-		const entries = this.ctx.sessionManager.getBranch().filter(isTranscriptEntry);
+		const branch = this.ctx.sessionManager.getBranch();
+		const entries = branch.filter(isTranscriptEntry);
 		if (!hasRewindPoint(entries)) {
 			this.ctx.showStatus("No messages to branch from");
 			return;
@@ -1505,11 +1506,15 @@ export class SelectorController {
 						"rewind",
 						RewindSelector({
 							entries,
+							contextLeafId: branch.at(-1)?.id,
 							siblingPaths: entryId => this.#siblingBranchPaths(entryId),
 							startAt,
 							terminalRows: () => this.ctx.shell.size().rows,
 							...(native
-								? { replica: (turns, clipped) => this.ctx.createTranscriptReplica(turns, clipped) }
+								? {
+										replica: (turns, clipped, leafId) =>
+											this.ctx.createTranscriptReplica(turns, clipped, leafId),
+									}
 								: {}),
 							onSelect: entryId => void this.#rewindFromTranscript(entryId, done),
 							onCancel: done,
@@ -1546,12 +1551,14 @@ export class SelectorController {
 		const paths: BranchVariantPath[] = [];
 		for (const sibling of siblings) {
 			const entries: TranscriptEntry[] = [];
+			let leafId = sibling.entry.id;
 			let node: SessionTreeNode | undefined = sibling;
 			while (node) {
+				leafId = node.entry.id;
 				if (isTranscriptEntry(node.entry)) entries.push(node.entry);
 				node = node.children.at(-1);
 			}
-			if (entries.length > 0) paths.push({ rootId: sibling.entry.id, entries });
+			if (entries.length > 0) paths.push({ rootId: sibling.entry.id, leafId, entries });
 		}
 		return paths;
 	}
