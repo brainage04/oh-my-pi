@@ -5603,6 +5603,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// providers never report `duration` (gitlab-duo) or stamp `timestamp` at
 		// request start. Persisted with the message and read on rebuild.
 		if (event.type === "message_end" && event.message.role === "assistant") {
+			event.message.sessionMessageId = `${this.instanceKey}:${Snowflake.next()}`;
 			event.message.completedAt = Date.now();
 			this.#tools.bindReplyToCapturedPrompt(event.message);
 			const servingCredentialHash = recordCredentialPin(
