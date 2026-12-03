@@ -26,6 +26,25 @@ describe("detectCacheInvalidation", () => {
 		expect(detectCacheInvalidation(undefined, usage({ cacheWrite: 50_000, input: 2 }))).toBeUndefined();
 	});
 
+	it("flags the observed Codex cache loss after a five-hour idle gap", () => {
+		const prev = usage({ input: 108, output: 83, cacheRead: 125_056 });
+		const current = usage({ input: 127_378, output: 131 });
+		const fiveHoursMs = 5 * 60 * 60 * 1000;
+		expect(detectCacheInvalidation(prev, current, fiveHoursMs)).toEqual({ reprocessedTokens: 127_378 });
+	});
+
+	it("does not flag the same Codex cache loss within two minutes", () => {
+		const prev = usage({ input: 108, output: 83, cacheRead: 125_056 });
+		const current = usage({ input: 127_378, output: 131 });
+		const twoMinutesMs = 2 * 60 * 1000;
+		expect(detectCacheInvalidation(prev, current, twoMinutesMs)).toBeUndefined();
+	});
+
+	it("does not flag a first implicit-cache turn after an idle gap", () => {
+		const fiveHoursMs = 5 * 60 * 60 * 1000;
+		expect(detectCacheInvalidation(undefined, usage({ input: 127_378 }), fiveHoursMs)).toBeUndefined();
+	});
+
 	it("flags a cacheRead collapse after a warm turn and reports reprocessed tokens", () => {
 		// Mirrors the observed session: warm turn reads ~50k, next request reads
 		// nothing and re-creates the whole prefix.
