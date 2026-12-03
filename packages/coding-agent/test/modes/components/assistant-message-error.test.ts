@@ -111,6 +111,21 @@ describe("billed attempts without an answer", () => {
 		expect(lines).toContain("$0.030064");
 	});
 
+	it("does not label a narration answer empty", () => {
+		const lines = settledLines(
+			message([{ type: "thinking", thinking: "Visible narration", narration: true }], { usage }),
+		).join("\n");
+		expect(lines).toContain("Visible narration");
+		expect(lines).not.toContain("No visible response");
+	});
+
+	it("retains an empty attempt billed only as a premium request", () => {
+		const lines = settledLines(message([], { usage: { ...assistantMessage([]).usage, premiumRequests: 1 } })).join(
+			"\n",
+		);
+		expect(lines).toContain("No visible response");
+	});
+
 	it.each([
 		{ content: [{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "file.txt" } }] },
 		{ content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }] },

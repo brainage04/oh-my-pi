@@ -1,17 +1,25 @@
 import { expect, it } from "bun:test";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import type { Model, ProviderSessionState } from "@oh-my-pi/pi-ai";
+import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
+import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { captureRequest } from "../../ai/test/helpers/tai4";
+import { sse, textEvents } from "../../ai/test/fixtures/openai-responses-server";
 import { formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { assistantMessage, useSessionHarness } from "./helpers/agent-session-9";
+import { credentialPinHash } from "@oh-my-pi/pi-coding-agent/session/credential-pin";
+import { assistantMessage, useSessionHarness, ZERO_USAGE } from "./helpers/agent-session-9";
 import { getTestModel } from "./helpers/model-fixtures";
 
 const MODEL = getTestModel("openai-codex", model => model.reasoning);
 const REQUEST_STATE = "provider-request-cache-state";
-const h = useSessionHarness({ "openai-codex": "test-key" });
+const h = useSessionHarness({ "openai-codex": "test-key", openai: "test-key" });
 
 it.each([undefined, "caller-pinned"])(
 	"keeps retired inherited affinity retired on SDK resume with %s override",
@@ -99,8 +107,10 @@ it("records the effective hook prompt before requests and ignores hidden base ch
 	const effectivePrompts: string[][] = [];
 	const receiptsAtRequest: unknown[] = [];
 	let base = "first base";
+	const model = getBundledModel("openai", "gpt-6.1-sol") as Model<"openai-responses">;
+	const wire: unknown[] = [];
 	const created = h.create({
-		model: MODEL,
+		model,
 		systemPrompt: [base],
 		settings: { "compaction.enabled": false, "todo.enabled": false },
 		extensionRunner: {
@@ -108,14 +118,23 @@ it("records the effective hook prompt before requests and ignores hidden base ch
 			emit: async () => undefined,
 		} as unknown as ExtensionRunner,
 		rebuildSystemPrompt: async () => ({ systemPrompt: [base] }),
-		streamFn: (model, context, options) => {
-			effectivePrompts.push([...(context.systemPrompt ?? [])]);
-			const record = created.session.sessionManager
-				.getBranch()
-				.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
-			receiptsAtRequest.push(record?.type === "custom" ? record.data : undefined);
-			return created.mock.stream(model, context, options);
-		},
+		streamFn: (streamModel, context, options) =>
+			streamOpenAIResponses(streamModel as Model<"openai-responses">, context, {
+				...options,
+				apiKey: "test-key",
+				fetch: async (_url, init) => {
+					wire.push(JSON.parse(String(init?.body)));
+					const record = created.session.sessionManager
+						.getBranch()
+						.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+					receiptsAtRequest.push(record?.type === "custom" ? record.data : undefined);
+					return sse(textEvents("ok", `resp_${wire.length}`));
+				},
+				onRequestPayload: payload => {
+					effectivePrompts.push([...(context.systemPrompt ?? [])]);
+					created.session.recordProviderRequestCacheState(context.systemPrompt ?? [], payload, streamModel);
+				},
+			}),
 	});
 	created.session.sessionManager.appendSessionInit({ systemPrompt: [base], task: "task", tools: [] });
 	await created.session.prompt("first");
@@ -129,7 +148,7 @@ it("records the effective hook prompt before requests and ignores hidden base ch
 	await created.session.waitForIdle();
 	expect(effectivePrompts).toEqual([["stable hook prompt"], ["stable hook prompt"]]);
 	expect(receiptsAtRequest).toHaveLength(2);
-	expect(receiptsAtRequest[0]).toEqual({ systemPromptDigest: expect.any(String), hookOverride: true });
+	expect(receiptsAtRequest[0]).toMatchObject({ systemPromptDigest: expect.any(String), hookOverride: true });
 	expect(receiptsAtRequest[1]).toEqual(receiptsAtRequest[0]);
 	expect(created.session.sessionManager.buildSessionContext({ transcript: true }).cacheMissReasonsAt?.at(-1)).toBe(
 		firstReason,
@@ -163,4 +182,198 @@ it("records observed top-level configuration and keys without treating appended 
 	expect(data[0]?.thinkingConfigDigest).not.toBe(data[1]?.thinkingConfigDigest);
 	expect(data[0]?.cacheKeyDigest).toBe(data[1]?.cacheKeyDigest);
 	expect(data[0]?.cacheKeyDigest).not.toBe(data[2]?.cacheKeyDigest);
+});
+
+it.each([
+	["fixed wire and changing context", ["first", "second"], ["stable", "stable"], false],
+	["changing wire and fixed context", ["stable", "stable"], ["first", "second"], true],
+] as const)("records final hook instructions for %s", async (_label, prompts, instructions, changed) => {
+	const model = getBundledModel("openai", "gpt-4o-mini")!;
+	const { session } = h.create({ model });
+	const digests: unknown[] = [];
+	for (let index = 0; index < prompts.length; index++) {
+		const prompt = [prompts[index]];
+		const body = await captureRequest(
+			model,
+			{
+				systemPrompt: prompt,
+				messages: [{ role: "user", content: "hello", timestamp: 1 }],
+			},
+			{
+				onPayload: payload => ({ ...(payload as object), instructions: instructions[index] }),
+				onRequestPayload: payload => session.recordProviderRequestCacheState(prompt, payload, model),
+			},
+		);
+		expect(body.instructions).toBe(instructions[index]);
+		const receipt = session.sessionManager
+			.getBranch()
+			.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+		digests.push(
+			receipt?.type === "custom" &&
+				receipt.data &&
+				typeof receipt.data === "object" &&
+				"systemPromptDigest" in receipt.data
+				? receipt.data.systemPromptDigest
+				: undefined,
+		);
+	}
+	expect(digests[0] === digests[1]).toBe(!changed);
+});
+
+it.each([true, false])("records standard Responses effort with configuration updates supported=%s", async supported => {
+	const model = buildModel({
+		...getBundledModel("openai", "gpt-6.1-sol")!,
+		compat: { supportsConfigurationUpdate: supported },
+	}) as Model<"openai-responses">;
+	const { session } = h.create({ model });
+	const providerSessionState = new Map<string, ProviderSessionState>();
+	const bodies: Record<string, unknown>[] = [];
+	const digests: unknown[] = [];
+	for (const reasoning of ["low", "high"] as const) {
+		bodies.push(
+			await captureRequest(
+				model,
+				{
+					systemPrompt: ["stable"],
+					messages: [{ role: "user", content: reasoning, timestamp: 1 }],
+				},
+				{
+					sessionId: "effort-receipt",
+					providerSessionState,
+					reasoning,
+					onRequestPayload: payload => session.recordProviderRequestCacheState(["stable"], payload, model),
+				},
+			),
+		);
+		const receipt = session.sessionManager
+			.getBranch()
+			.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+		digests.push(
+			receipt?.type === "custom" &&
+				receipt.data &&
+				typeof receipt.data === "object" &&
+				"thinkingConfigDigest" in receipt.data
+				? receipt.data.thinkingConfigDigest
+				: undefined,
+		);
+	}
+	expect(
+		bodies.map(body => {
+			const reasoning = body.reasoning;
+			return reasoning && typeof reasoning === "object" && "effort" in reasoning ? reasoning.effort : undefined;
+		}),
+	).toEqual(supported ? ["low", "low"] : ["low", "high"]);
+	expect(digests[0] === digests[1]).toBe(supported);
+	if (supported)
+		expect(bodies[1].input).toContainEqual({ type: "configuration_update", reasoning: { effort: "high" } });
+});
+
+it("publishes serving account boundaries before live and persisted assistants despite another sticky account", async () => {
+	await h.auth.credentials.set(
+		MODEL.provider,
+		["a", "b"].map(account => ({
+			type: "oauth" as const,
+			access: `access-${account}`,
+			refresh: `refresh-${account}`,
+			expires: Number.MAX_SAFE_INTEGER,
+			accountId: account,
+		})),
+	);
+	const accounts = h.auth.oauth.accounts(MODEL.provider);
+	const [a, b] = accounts;
+	expect(a).toBeDefined();
+	expect(b).toBeDefined();
+	let turn = 0;
+	const { session } = h.create({
+		model: MODEL,
+		streamFn: () => {
+			const message = assistantMessage(MODEL, [{ type: "text", text: "answer" }], {
+				credentialId: [a!.credentialId, b!.credentialId, b!.credentialId][turn++],
+				usage: { ...ZERO_USAGE, input: 1, output: 1, totalTokens: 2 },
+			});
+			const stream = new AssistantMessageEventStream();
+			stream.push({ type: "start", partial: message });
+			stream.push({ type: "done", reason: "stop", message });
+			return stream;
+		},
+	});
+	h.auth.sessions.pin(MODEL.provider, session.sessionId, a!.credentialId);
+	const seen: Array<string | undefined> = [];
+	session.subscribe(event => {
+		if (event.type !== "message_end" || event.message.role !== "assistant") return;
+		seen.push(event.message.servingCredentialHash);
+	});
+	for (const prompt of ["first", "second", "third"]) {
+		await session.prompt(prompt);
+		await session.waitForIdle();
+	}
+	expect(seen).toEqual([a, b, b].map(account => credentialPinHash(MODEL.provider, account!)));
+	const journal = session.sessionManager
+		.getBranch()
+		.filter(
+			entry => entry.type === "credential_pin" || (entry.type === "message" && entry.message.role === "assistant"),
+		);
+	expect(journal.map(entry => entry.type)).toEqual([
+		"credential_pin",
+		"message",
+		"credential_pin",
+		"message",
+		"message",
+	]);
+	const context = session.sessionManager.buildSessionContext({ transcript: true });
+	expect(
+		context.messages.flatMap((message, index) =>
+			message.role === "assistant" ? [context.cacheMissReasonsAt?.[index]] : [],
+		),
+	).toEqual([undefined, "Serving account or billing scope changed", undefined]);
+});
+
+it.each(["openai", "github-copilot"] as const)("records outgoing tier authority for %s", async provider => {
+	const model = buildModel({
+		...getBundledModel("openai", "gpt-4o-mini")!,
+		provider,
+	});
+	const { session } = h.create({ model });
+	await captureRequest(
+		model,
+		{ messages: [{ role: "user", content: "hello", timestamp: 1 }] },
+		{
+			onPayload: payload => ({ ...(payload as object), service_tier: "priority" }),
+			onRequestPayload: payload => session.recordProviderRequestCacheState([], payload, model),
+		},
+	);
+	const receipt = session.sessionManager
+		.getBranch()
+		.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+	expect(receipt?.type === "custom" && receipt.data).toMatchObject({
+		openaiTier: provider === "openai" ? "priority" : null,
+	});
+});
+
+it("includes additional Codex developer blocks and marks chained prompt evidence unknown", () => {
+	const { session } = h.create({ model: MODEL });
+	const record = (payload: unknown) => {
+		session.recordProviderRequestCacheState(["unchanged context"], payload, MODEL);
+		const receipt = session.sessionManager
+			.getBranch()
+			.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+		if (
+			receipt?.type !== "custom" ||
+			!receipt.data ||
+			typeof receipt.data !== "object" ||
+			!("systemPromptDigest" in receipt.data)
+		)
+			throw new Error("missing prompt receipt");
+		return receipt.data.systemPromptDigest;
+	};
+	const first = record({
+		instructions: "stable",
+		input: [{ role: "developer", content: [{ type: "input_text", text: "first" }] }],
+	});
+	const second = record({
+		instructions: "stable",
+		input: [{ role: "developer", content: [{ type: "input_text", text: "second" }] }],
+	});
+	expect(first).not.toBe(second);
+	expect(record({ previous_response_id: "previous", input: [{ role: "user", content: "next" }] })).toBeNull();
 });
