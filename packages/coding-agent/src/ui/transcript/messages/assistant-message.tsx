@@ -54,7 +54,11 @@ import {
 	formatThinkingForDisplay,
 	hasDisplayableThinking,
 } from "../../../session/transcript/thinking-display";
-import { resolveAssistantErrorPresentation } from "../../../session/transcript/transcript-render-helpers";
+import {
+	assistantAttemptStatus,
+	assistantUsageIsBilled,
+	resolveAssistantErrorPresentation,
+} from "../../../session/transcript/transcript-render-helpers";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
 import { extensionTheme, renderExtension } from "../../extensions/render-output";
 import type { WireReferenceResolver } from "../../../atoms";
@@ -574,16 +578,13 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const actions = (): boolean => flag(model.actions, false);
 	const usage = (): TurnUsageSummary | undefined => read(model.turnUsage);
 	const billedAttempt = (): string | undefined => {
-		const current = reply()?.answer;
+		const current = reply()?.raw;
 		if (!current || !flag(model.finalized, false)) return undefined;
 		const usage = current.usage;
-		if (!(usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.cost.total > 0))
-			return undefined;
-		const empty = !current.content.some(
-			block => hasVisibleText(block) || block.type === "toolCall" || block.type === "image",
-		);
-		if (!empty && current.stopReason !== "aborted") return undefined;
-		const label = current.stopReason === "aborted" ? "Aborted attempt" : "No visible response";
+		if (!assistantUsageIsBilled(usage) && usage.cost.total <= 0) return undefined;
+		const status = assistantAttemptStatus(current);
+		if (status === null) return undefined;
+		const label = status === "aborted" ? "Aborted attempt" : "No visible response";
 		return usage.cost.total > 0 ? `${label} · $${usage.cost.total.toFixed(ATTEMPT_COST_DECIMALS)}` : label;
 	};
 	const slots = computed(() => [...parts().keys()], { equals: sameSlots });

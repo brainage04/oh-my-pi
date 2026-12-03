@@ -384,7 +384,6 @@
           // Always show current leaf
           if (isCurrentLeaf) return true;
 
-          // Keep billed empty attempts visible alongside errors and aborts.
           if (entry.type === 'message' && entry.message.role === 'assistant') {
             const msg = entry.message;
             const hasText = hasTextContent(msg.content);

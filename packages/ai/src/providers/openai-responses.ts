@@ -877,6 +877,7 @@ const streamOpenAIResponsesOnce = (
 				const payload =
 					replacementPayload !== undefined ? (replacementPayload as OpenAIResponsesSamplingParams) : requestParams;
 				applyReasoningEffortFallbackForRequest(payload);
+				options?.onRequestPayload?.(payload, model);
 				return payload;
 			};
 			// Rebuilt with each request so the table reflects the tools that

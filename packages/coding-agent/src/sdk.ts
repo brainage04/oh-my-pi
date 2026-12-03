@@ -5488,13 +5488,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					...(fallbackCreditRedemption !== undefined ? { fallbackCreditRedemption } : {}),
 					onPayload: async (payload, payloadModel, signal) => {
 						const replacement = await onPayload?.(payload, payloadModel, signal);
-						session.recordProviderRequestCacheState(
-							context.systemPrompt ?? [],
-							replacement ?? payload,
-							payloadModel ?? streamModel,
-						);
 						session.markPromptCacheDispatched(context);
 						return replacement;
+					},
+					onRequestPayload: (payload, payloadModel) => {
+						merged.onRequestPayload?.(payload, payloadModel);
+						session.recordProviderRequestCacheState(context.systemPrompt ?? [], payload, payloadModel);
 					},
 				});
 				// A request that waited for a provider slot is checked again when it goes out.

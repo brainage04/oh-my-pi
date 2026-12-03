@@ -79,6 +79,7 @@ import { ActionButton } from "../panels/common";
 
 export interface RewindSelectorProps {
 	readonly entries: readonly TranscriptEntryLike[];
+	readonly contextLeafId?: string;
 	/** Alternate branches diverging at a turn (by the id of the entry that opened it). */
 	siblingPaths?(turnId: string): readonly BranchVariantPath[];
 	/**
@@ -106,7 +107,7 @@ export interface RewindSelectorProps {
 	 * draws the turns. `clipped`: the entries are a later part of the session (the branch's tail,
 	 * a sibling branch below its fork), so the run they open in may have started above them.
 	 */
-	replica?(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica;
+	replica?(entries: readonly TranscriptEntryLike[], clipped: boolean, contextLeafId?: string): TranscriptReplica;
 	onSelect(entryId: string): void;
 	onCancel(): void;
 }
@@ -337,9 +338,9 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 		for (const replica of replicas) replica.dispose();
 	});
 	const views = new TurnViews();
-	const laneOf = (entries: readonly TranscriptEntryLike[], clipped: boolean): TurnLane => {
+	const laneOf = (entries: readonly TranscriptEntryLike[], clipped: boolean, contextLeafId?: string): TurnLane => {
 		if (!replay) return termLane(rewindTargets(entries), views);
-		const replica = keep(() => replay(entries, clipped));
+		const replica = keep(() => replay(entries, clipped, contextLeafId));
 		replica.expanded.set(expanded);
 		replicas.add(replica);
 		return pageLane(replica);
@@ -350,7 +351,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	const tail = replay ? recentTranscriptEntries(props.entries) : termTail(props.entries);
 	/** Older history is not replayed yet. */
 	const truncated = signal(tail.length < props.entries.length);
-	const main = signal(laneOf(tail, truncated.peek()));
+	const main = signal(laneOf(tail, truncated.peek(), props.contextLeafId));
 	const selected = signal(Math.max(0, main.peek().turns.length - 1));
 	/** 0: the current path; n: the n-th sibling branch of the selected turn. */
 	const variant = signal(0);
@@ -364,7 +365,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 		if (!truncated.peek()) return;
 		const previous = main.peek();
 		const turnId = previous.turns[selected.peek()]?.turnId;
-		const next = laneOf(props.entries, false);
+		const next = laneOf(props.entries, false, props.contextLeafId);
 		const restored = turnId === undefined ? -1 : next.turns.findIndex(turn => turn.turnId === turnId);
 		batch(() => {
 			main.set(next);
@@ -487,7 +488,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 				.filter(path => path.entries.length > 0)
 				.map(path => {
 					// A sibling branch below a fork leaves the turns above it out.
-					const lane = laneOf(path.entries, path.entries[0]!.parentId !== null);
+					const lane = laneOf(path.entries, path.entries[0]!.parentId !== null, path.leafId);
 					const firstUser = path.entries.find(isUserTurnEntry);
 					const label = replay
 						? (firstUser && userTurnLabel(firstUser)) || path.rootId

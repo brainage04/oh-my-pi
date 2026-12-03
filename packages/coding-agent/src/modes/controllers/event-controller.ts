@@ -2100,15 +2100,7 @@ export class EventController {
 				errorMessage = resolveAbortLabel(this.ctx.streamingMessage, this.ctx.viewSession.retryAttempt);
 				this.ctx.streamingMessage.errorMessage = errorMessage;
 			}
-			const displayMessage: AssistantMessage = silentlyAborted
-				? {
-						// Silence the streaming render by downgrading stopReason to "stop" for
-						// display only — does NOT mutate the persisted message's stopReason
-						// (the structural SilentAbort flag drives replay-side suppression).
-						...this.ctx.streamingMessage,
-						stopReason: "stop",
-					}
-				: this.ctx.streamingMessage;
+			const displayMessage = this.ctx.streamingMessage;
 			const displayTimeline = splitAssistantMessageToolTimeline(displayMessage);
 			const linkTargets = await refreshAssistantMessageLinkTargets(this.ctx, [displayMessage]);
 			if (generation !== this.#dispatchGeneration || this.ctx.streaming !== streaming) return;
