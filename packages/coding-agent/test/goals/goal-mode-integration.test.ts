@@ -199,6 +199,84 @@ describe("InteractiveMode goal mode integration", () => {
 		},
 	);
 
+	for (const transition of ["active pause", "paused drop"] as const) {
+		it.each(["live", "full replay", "collapsed replay", "replica"] as const)(
+			`renders the goal ${transition} cache boundary in %s and detects a later idle miss`,
+			async surface => {
+				await initMode();
+				cfgDisplayCacheMissMarker.set(session.settings, true);
+				cfgDisplayCacheMissMarker.set(settings, true);
+				await startGoal();
+				if (transition === "paused drop") await pauseGoal();
+				const controller = new EventController(mode);
+				const finish = async (text: string, timestamp: number, warm: boolean) => {
+					const reply = assistant(text, {
+						provider: "openai-codex",
+						model: "gpt-6.1-sol",
+						timestamp,
+						usage: {
+							...assistant().usage,
+							input: warm ? 1 : CACHE_MARKER_FOOTPRINT,
+							cacheRead: warm ? CACHE_MARKER_FOOTPRINT : 0,
+							totalTokens: warm ? CACHE_MARKER_FOOTPRINT + 1 : CACHE_MARKER_FOOTPRINT,
+						},
+					});
+					session.sessionManager.appendMessage(reply);
+					await emit(controller, "message_start", { message: reply });
+					await emit(controller, "message_end", { message: reply });
+				};
+				const markerCount = () => {
+					if (surface === "replica") {
+						const replica = mode.createTranscriptReplica(
+							session.sessionManager.getBranch().filter(isTranscriptEntry),
+							false,
+						);
+						try {
+							return (
+								replica
+									.blocks()
+									.map(block => blockText(block, CACHE_MARKER_WIDTH))
+									.join("\n")
+									.split(CACHE_MARKER_LABEL).length - 1
+							);
+						} finally {
+							replica.dispose();
+						}
+					}
+					if (surface !== "live") {
+						mode.shell.transcript.clear();
+						mode.renderSessionContext(
+							session.buildTranscriptSessionContext({
+								collapseCompactedHistory: surface === "collapsed replay",
+							}),
+						);
+					}
+					return transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1;
+				};
+
+				await finish("The first review is complete.", 1, true);
+				if (transition === "active pause") {
+					await pauseGoal();
+				} else {
+					vi.spyOn(mode, "showHookSelector").mockResolvedValueOnce("Drop");
+					vi.spyOn(mode, "showHookConfirm").mockResolvedValueOnce(true);
+					await executeBuiltinSlashCommand("/goal", { ctx: mode });
+				}
+				expect(session.sessionManager.buildSessionContext().mode).toBe(
+					transition === "active pause" ? "goal_paused" : "none",
+				);
+				const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
+				await finish("The second review is complete.", firstColdTimestamp, false);
+				const expectedMarkers = transition === "active pause" ? 0 : 1;
+				expect(markerCount()).toBe(expectedMarkers);
+
+				await finish("The third review is complete.", firstColdTimestamp + 1, true);
+				await finish("The final review is complete.", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false);
+				expect(markerCount()).toBe(expectedMarkers + 1);
+			},
+		);
+	}
+
 	/** Replace the composer's pending images/links in place (they are read-only references). */
 	function setDraftAttachments(images: ImageContent[], imageLinks: string[]): void {
 		mode.composer.pendingImages.splice(0, Infinity, ...images);

@@ -47,26 +47,46 @@ function fixture(manager = SessionManager.inMemory()) {
 	return { ctx, manager, helpers: new UiHelpers(ctx), controller: new EventController(ctx) };
 }
 
-function expectRecordedReset(
-	record: (manager: SessionManager, previousId: string) => void,
-	initialMode = "none",
-): void {
-	const { ctx, manager, helpers } = fixture();
+async function expectRecordedEvent(
+	record: (manager: SessionManager, previousId: string) => unknown,
+	{
+		initialMode = "none",
+		resets = true,
+		compactBeforeWarm = false,
+	}: { initialMode?: string; resets?: boolean; compactBeforeWarm?: boolean } = {},
+): Promise<void> {
+	const { ctx, manager, controller } = fixture();
+	manager.appendSessionInit({ systemPrompt: ["Stable instructions"], task: "Task", tools: ["read"] });
 	manager.appendModeChange(initialMode);
-	const previousId = manager.appendMessage(turn("Warm reply", true, 1));
-	record(manager, previousId);
-	const firstCold = turn("Reply after recorded reset", false, FIVE_HOURS_MS + 1);
-	manager.appendMessage(firstCold);
-	helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-	expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
-	expect(replicaText(ctx, manager)).not.toContain(CACHE_MISS_LABEL);
-
-	manager.appendMessage(turn("Cache warmed again", true, firstCold.timestamp + 1));
-	manager.appendMessage(turn("Reply after another idle gap", false, firstCold.timestamp + FIVE_HOURS_MS + 1));
-	ctx.shell.transcript.clear();
-	helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-	expect(transcriptText(ctx.shell, RENDER_WIDTH).split(CACHE_MISS_LABEL).length - 1).toBe(1);
-	expect(replicaText(ctx, manager).split(CACHE_MISS_LABEL).length - 1).toBe(1);
+	if (compactBeforeWarm) {
+		const keptId = manager.appendMessage({ role: "user", content: "Retained request", timestamp: 0 });
+		manager.appendCompaction("Summary", undefined, keptId, FOOTPRINT);
+	}
+	const finishRecorded = async (message: AssistantMessage) => {
+		const id = manager.appendMessage(message);
+		await finish(controller, message);
+		return id;
+	};
+	const rendered = () => {
+		const texts = [transcriptText(ctx.shell, RENDER_WIDTH), replicaText(ctx, manager)];
+		for (const collapseCompactedHistory of [false, true]) {
+			const replay = fixture(manager);
+			replay.helpers.renderSessionContext(
+				manager.buildSessionContext({ transcript: true, collapseCompactedHistory }),
+			);
+			texts.push(transcriptText(replay.ctx.shell, RENDER_WIDTH));
+		}
+		return texts;
+	};
+	const previousId = await finishRecorded(turn("Warm reply", true, 1));
+	await record(manager, previousId);
+	const firstCold = turn("Reply after recorded event", false, FIVE_HOURS_MS + 1);
+	await finishRecorded(firstCold);
+	const firstMarkerCount = resets ? 0 : 1;
+	for (const text of rendered()) expect(text.split(CACHE_MISS_LABEL).length - 1).toBe(firstMarkerCount);
+	await finishRecorded(turn("Cache warmed again", true, firstCold.timestamp + 1));
+	await finishRecorded(turn("Reply after another idle gap", false, firstCold.timestamp + FIVE_HOURS_MS + 1));
+	for (const text of rendered()) expect(text.split(CACHE_MISS_LABEL).length - 1).toBe(firstMarkerCount + 1);
 }
 
 function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafId?: string): string {
@@ -129,33 +149,65 @@ describe("cache miss lifecycle suppression", () => {
 	useEventControllerEnv();
 
 	it.each([
-		{ from: "none", to: "vibe" },
-		{ from: "vibe", to: "none" },
-		{ from: "none", to: "goal" },
-		{ from: "goal", to: "goal_paused" },
-		{ from: "goal_paused", to: "goal" },
-		{ from: "goal", to: "none" },
-	])("explains the $from to $to tool-prefix transition, then detects a later genuine miss", ({ from, to }) => {
-		expectRecordedReset(manager => manager.appendModeChange(to), from);
+		{ from: "none", to: "vibe", resets: true },
+		{ from: "vibe", to: "none", resets: true },
+		{ from: "none", to: "plan", resets: true },
+		{ from: "plan", to: "plan_paused", resets: true },
+		{ from: "plan_paused", to: "plan", resets: true },
+		{ from: "plan_paused", to: "none", resets: false },
+		{ from: "none", to: "goal", resets: true },
+		{ from: "goal", to: "goal_paused", resets: true },
+		{ from: "goal_paused", to: "goal", resets: true },
+		{ from: "goal", to: "none", resets: true },
+		{ from: "goal_paused", to: "none", resets: false },
+		{ from: "goal", to: "goal", resets: false },
+	])("classifies $from to $to consistently on every render path", async ({ from, to, resets }) => {
+		await expectRecordedEvent(manager => manager.appendModeChange(to), { initialMode: from, resets });
 	});
 
-	it("explains a durable context reset, then detects a later genuine miss", () => {
-		expectRecordedReset(manager => manager.appendResetBoundary());
+	it("explains a durable context reset on every render path", async () => {
+		await expectRecordedEvent(manager => manager.appendResetBoundary());
 	});
 
-	it("explains a recorded branch rewrite, then detects a later genuine miss", () => {
-		expectRecordedReset((manager, previousId) => manager.branchWithSummary(previousId, "Rewind summary"));
+	it("explains a real branch rewrite on every render path", async () => {
+		await expectRecordedEvent((manager, previousId) => manager.branchWithSummary(previousId, "Rewind summary"));
 	});
 
-	it("does not explain a genuine miss with an unchanged-mode metadata update", () => {
-		const { ctx, manager, helpers } = fixture();
-		manager.appendModeChange("goal");
-		manager.appendMessage(turn("Warm reply", true, 1));
-		manager.appendModeChange("goal");
-		manager.appendMessage(turn("Reply after idle", false, FIVE_HOURS_MS + 1));
-		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain(CACHE_MISS_LABEL);
-		expect(replicaText(ctx, manager)).toContain(CACHE_MISS_LABEL);
+	it("preserves genuine misses after metadata-only discard markers", async () => {
+		await expectRecordedEvent(
+			async manager => {
+				const empty = manager.appendMessage(turn("", false, 1, { usage: assistant().usage }));
+				await manager.discardEntryDurably(empty);
+			},
+			{ resets: false },
+		);
+	});
+
+	it("preserves goal accounting across the collapsed compaction boundary", async () => {
+		await expectRecordedEvent(manager => manager.appendModeChange("goal"), {
+			initialMode: "goal",
+			resets: false,
+			compactBeforeWarm: true,
+		});
+	});
+
+	it.each([true, false])("classifies session-init prefix changes, changed=%s", async changesInstructions => {
+		await expectRecordedEvent(
+			manager =>
+				manager.appendSessionInit({
+					systemPrompt: [changesInstructions ? "Changed instructions" : "Stable instructions"],
+					task: "Task",
+					tools: ["read"],
+					workPoolYieldItems: [{ id: "revived-item", index: 0 }],
+				}),
+			{ resets: changesInstructions },
+		);
+	});
+
+	it.each([true, false])("classifies effective cache-identity changes, changed=%s", async cacheIdentityChanged => {
+		await expectRecordedEvent(manager => manager.appendThinkingLevelChange("high", "high", cacheIdentityChanged), {
+			resets: cacheIdentityChanged,
+		});
 	});
 
 	it.each([
