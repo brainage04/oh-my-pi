@@ -45,11 +45,51 @@ describe("thinking changes and effective cache identity", () => {
 	useEventControllerEnv();
 
 	it.each([
-		{ name: "ordinary", fork: false, sameIdentity: false, pinned: false, changed: false, explained: false, model: CODEX_MODEL },
-		{ name: "inherited fork", fork: true, sameIdentity: false, pinned: false, changed: true, explained: true, model: CODEX_MODEL },
-		{ name: "inherited key equals fallback", fork: true, sameIdentity: true, pinned: false, changed: false, explained: false, model: CODEX_MODEL },
-		{ name: "caller replaced inherited key", fork: true, sameIdentity: false, pinned: true, changed: false, explained: false, model: CODEX_MODEL },
-		{ name: "non-Codex inherited fork", fork: true, sameIdentity: false, pinned: false, changed: true, explained: false, model: ANTHROPIC_MODEL },
+		{
+			name: "ordinary",
+			fork: false,
+			sameIdentity: false,
+			pinned: false,
+			changed: false,
+			explained: false,
+			model: CODEX_MODEL,
+		},
+		{
+			name: "inherited fork",
+			fork: true,
+			sameIdentity: false,
+			pinned: false,
+			changed: true,
+			explained: true,
+			model: CODEX_MODEL,
+		},
+		{
+			name: "inherited key equals fallback",
+			fork: true,
+			sameIdentity: true,
+			pinned: false,
+			changed: false,
+			explained: false,
+			model: CODEX_MODEL,
+		},
+		{
+			name: "caller replaced inherited key",
+			fork: true,
+			sameIdentity: false,
+			pinned: true,
+			changed: false,
+			explained: false,
+			model: CODEX_MODEL,
+		},
+		{
+			name: "non-Codex inherited fork",
+			fork: true,
+			sameIdentity: false,
+			pinned: false,
+			changed: true,
+			explained: false,
+			model: ANTHROPIC_MODEL,
+		},
 	])(
 		"renders idle misses according to effective identity for $name",
 		async ({ fork, sameIdentity, pinned, changed, explained, model }) => {
