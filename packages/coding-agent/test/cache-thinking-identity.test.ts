@@ -3,12 +3,14 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { TranscriptReplica } from "@oh-my-pi/pi-coding-agent/modes/interactive/transcript-replica";
 import { cfgDisplayCacheMissMarker } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import { isTranscriptEntry } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { cfgProvidersCacheRetention } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
 import { signal } from "@oh-my-pi/pi-tui";
@@ -205,6 +207,72 @@ describe("thinking changes and effective cache identity", () => {
 						entry => entry.type === "custom" && entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
 					),
 			).toHaveLength(explained ? 1 : 0);
+		},
+	);
+
+	it.each([ThinkingLevel.High, AUTO_THINKING])(
+		"restores pre-fallback thinking for a recorded same-model %s hop in a Codex fork",
+		async fallbackLevel => {
+			const originalLevel = ThinkingLevel.Low;
+			const selector = formatModelStringWithRouting(CODEX_MODEL);
+			const source = SessionManager.create(harness.cwd, path.join(harness.cwd, `fallback-source-${fallbackLevel}`));
+			source.appendModelChange(selector);
+			source.appendThinkingLevelChange(originalLevel, originalLevel);
+			source.appendMessage(turn(true, 1));
+			await source.flush();
+			const manager = await SessionManager.forkFrom(
+				source.getSessionFile()!,
+				harness.cwd,
+				path.join(harness.cwd, `fallback-fork-${fallbackLevel}`),
+			);
+			const inherited = manager.getHeader()?.providerPromptCacheKey;
+			const { session } = harness.create({
+				sessionManager: manager,
+				model: CODEX_MODEL,
+				agent: { promptCacheKey: inherited },
+				config: { thinkingLevel: originalLevel, providerPromptCacheKeySource: "fork" },
+			});
+			expect(session.agent.promptCacheKey).toBe(inherited);
+			expect(session.thinkingLevel).toBe(originalLevel);
+
+			manager.appendModelChange(selector, EPHEMERAL_MODEL_CHANGE_ROLE, {
+				fallback: { from: `${selector}:${originalLevel}`, trigger: "request-error" },
+			});
+			session.setThinkingLevel(fallbackLevel);
+
+			expect(formatModelStringWithRouting(session.model!)).toBe(selector);
+			expect(session.agent.promptCacheKey).toBeUndefined();
+			expect(manager.getBranch().findLast(entry => entry.type === "thinking_level_change")).toMatchObject({
+				configured: fallbackLevel,
+			});
+			const rebuilt = manager.buildSessionContext({ transcript: true });
+			expect(rebuilt.thinkingLevel).toBe(originalLevel);
+			expect(rebuilt.configuredThinkingLevel).toBe(originalLevel);
+			expect(rebuilt.nextCacheMissExplained).toBe(true);
+
+			const coldId = manager.appendMessage(turn(false, IDLE_MS + 1));
+			await manager.flush();
+			const reopened = await SessionManager.open(manager.getSessionFile()!);
+			for (const view of [manager, reopened]) {
+				expect(
+					view.getBranch().some(
+						entry => entry.type === "custom" && entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
+					),
+				).toBe(true);
+				for (const collapseCompactedHistory of [false, true]) {
+					const context = view.buildSessionContext({ transcript: true, collapseCompactedHistory });
+					expect(context.thinkingLevel).toBe(originalLevel);
+					expect(context.configuredThinkingLevel).toBe(originalLevel);
+					expect(context.cacheMissExplainedAt?.has(coldId)).toBe(true);
+					const ctx = createInteractiveModeContext({
+						sessionManager: view,
+						session: { buildTranscriptSessionContext: () => context },
+					});
+					cfgDisplayCacheMissMarker.set(ctx.settings, true);
+					new UiHelpers(ctx).renderSessionContext(context);
+					expect(transcriptText(ctx.shell, WIDTH)).not.toContain(LABEL);
+				}
+			}
 		},
 	);
 
