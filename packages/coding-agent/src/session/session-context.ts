@@ -141,6 +141,7 @@ export interface SessionContext {
 	 * Only populated in transcript mode.
 	 */
 	cacheMissExplainedAt?: boolean[];
+	cacheMissExplainedEntryIds?: ReadonlySet<string>;
 	/**
 	 * A model/compaction/plan-mode reset follows the last assistant turn, so the
 	 * next live turn's prompt-cache miss is explained. Only set in transcript mode.
@@ -528,6 +529,7 @@ export function buildSessionContext(
 	// 3. Emit messages after compaction
 	const messages: AgentMessage[] = [];
 	const cacheMissExplainedAt: boolean[] = [];
+	const cacheMissExplainedEntryIds = options?.transcript ? new Set<string>() : undefined;
 	let pendingReset = false;
 	let currentMode = "none";
 	let lastAssistantModel: string | undefined;
@@ -557,10 +559,12 @@ export function buildSessionContext(
 		return cacheMissExplained;
 	};
 
-	const pushMessage = (msg: AgentMessage) => {
+	const pushMessage = (msg: AgentMessage, entryId?: string) => {
 		messages.push(msg);
 		if (!options?.transcript) return;
-		cacheMissExplainedAt.push(trackMessageCacheState(msg));
+		const explained = trackMessageCacheState(msg);
+		cacheMissExplainedAt.push(explained);
+		if (explained && entryId !== undefined) cacheMissExplainedEntryIds?.add(entryId);
 	};
 
 	// A rewind persists its report twice: as the branch_summary closing the
@@ -599,7 +603,7 @@ export function buildSessionContext(
 			) {
 				return;
 			}
-			pushMessage(entry.message);
+			pushMessage(entry.message, entry.id);
 		} else if (entry.type === "custom_message") {
 			if (
 				!options?.transcript &&
@@ -995,6 +999,7 @@ export function buildSessionContext(
 	return {
 		messages,
 		cacheMissExplainedAt: options?.transcript ? cacheMissExplainedAt : undefined,
+		cacheMissExplainedEntryIds,
 		nextCacheMissExplained: options?.transcript ? pendingReset : undefined,
 		thinkingLevel,
 		configuredThinkingLevel,
