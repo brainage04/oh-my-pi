@@ -140,13 +140,35 @@ describe("recorded cache miss evidence in the transcript reader", () => {
 		manager.appendMessage(response(false, 2));
 		expect(render(manager)).toContain(label);
 	});
-	it("explains changed serving scope but ignores repeated pin receipts", () => {
+	it("binds serving scope to the billed response, not the next routing pin", () => {
 		const manager = SessionManager.inMemory();
+		const first = response(true, 1, { servingCredentialHash: "account-a" });
+		const changed = response(false, 2, { servingCredentialHash: "account-b" });
+		const same = response(false, 3, { servingCredentialHash: "account-b" });
+		manager.appendMessage(first);
 		manager.appendCredentialPin("openai-codex", "account-a");
-		manager.appendMessage(response(true, 1));
+		manager.appendMessage(changed);
 		manager.appendCredentialPin("openai-codex", "account-b");
-		manager.appendMessage(response(false, 2));
+		manager.appendMessage(same);
+		expect(manager.buildSessionContext({ transcript: true }).cacheMissReasonsAt).toEqual([
+			undefined,
+			"Serving account or billing scope changed",
+			undefined,
+		]);
+		expect(manager.getCacheMissReason(structuredClone(changed))).toBe("Serving account or billing scope changed");
+		expect(manager.getCacheMissReason(same)).toBeUndefined();
 		expect(render(manager)).toContain("Serving account or billing scope changed");
+	});
+	it("leaves unbound historical routing pins unknown instead of assigning them one reply late", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage(response(true, 1));
+		manager.appendCredentialPin("openai-codex", "account-a");
+		manager.appendMessage(response(false, IDLE_GAP));
+		manager.appendCredentialPin("openai-codex", "account-b");
+		const same = response(false, IDLE_GAP + 1);
+		manager.appendMessage(same);
+		expect(manager.getCacheMissReason(same)).toBeUndefined();
+		expect(render(manager)).not.toContain("Serving account");
 	});
 	it.each(["ttsr_injection", "rules-changed", "skill-notice", "image-attachment"])(
 		"does not guess a cache cause from %s labels",
@@ -214,4 +236,50 @@ describe("billable request boundaries", () => {
 		manager.appendMessage(response(false, IDLE_GAP));
 		expect(render(manager)).toContain("cache miss · 10K tokens · unknown");
 	});
+});
+
+describe("tier evidence authority", () => {
+	useEventControllerEnv();
+	it("ignores an inactive OpenAI preference on Copilot Responses", () => {
+		const manager = SessionManager.inMemory();
+		const copilot = { provider: "github-copilot", api: "openai-responses" } as const;
+		manager.appendServiceTierChange({ openai: "default" });
+		manager.appendMessage(response(true, 1, copilot));
+		manager.appendServiceTierChange({ openai: "priority" });
+		manager.appendMessage(response(false, IDLE_GAP, copilot));
+		expect(render(manager)).toContain("unknown");
+		expect(render(manager)).not.toContain("service tier changed");
+	});
+	it("prefers the actual outgoing tier to a dropped selection", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendServiceTierChange({ openai: "default" });
+		request(manager, "same", { openaiTier: "auto" });
+		manager.appendMessage(response(true, 1));
+		manager.appendServiceTierChange({ openai: "priority" });
+		request(manager, "same", { openaiTier: "auto" });
+		manager.appendMessage(response(false, IDLE_GAP));
+		expect(render(manager)).toContain("unknown");
+		expect(render(manager)).not.toContain("service tier changed");
+	});
+	it("explains an outgoing tier changed by a payload hook", () => {
+		const manager = SessionManager.inMemory();
+		request(manager, "same", { openaiTier: "default" });
+		manager.appendMessage(response(true, 1));
+		request(manager, "same", { openaiTier: "priority" });
+		manager.appendMessage(response(false, 2));
+		expect(render(manager)).toContain("Selected OpenAI service tier changed (returned tier unavailable)");
+	});
+	it.each([false, true])(
+		"does not compare a returned tier with a selection when echo presence changes: %s",
+		echoFirst => {
+			const manager = SessionManager.inMemory();
+			manager.appendServiceTierChange({ openai: "priority" });
+			request(manager, "same", { openaiTier: "priority" });
+			manager.appendMessage(response(true, 1, echoFirst ? { reportedServiceTier: "default" } : {}));
+			request(manager, "same", { openaiTier: "priority" });
+			manager.appendMessage(response(false, IDLE_GAP, echoFirst ? {} : { reportedServiceTier: "default" }));
+			expect(render(manager)).toContain("unknown");
+			expect(render(manager)).not.toContain("service tier changed");
+		},
+	);
 });
