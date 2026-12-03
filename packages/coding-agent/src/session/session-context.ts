@@ -444,6 +444,7 @@ export function buildSessionContext(
 
 	const trackMessageCacheState = (msg: AgentMessage): boolean => {
 		if (msg.role !== "assistant") return false;
+		if (msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite <= 0) return false;
 		const currentModel = `${msg.provider}/${msg.model}`;
 		const modelChanged = lastAssistantModel !== undefined && lastAssistantModel !== currentModel;
 		lastAssistantModel = currentModel;
