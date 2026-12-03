@@ -2165,12 +2165,16 @@ export class EventController {
 			}
 			const usage = event.message.usage;
 			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
-				if (cfgDisplayCacheMissMarker.get(settings)) {
-					const previous = this.ctx.lastAssistantMessage;
+				const previous = this.ctx.lastAssistantMessage;
+				if (
+					cfgDisplayCacheMissMarker.get(settings) &&
+					previous?.provider === event.message.provider &&
+					previous.model === event.message.model
+				) {
 					const invalidation = detectCacheInvalidation(
-						previous?.usage,
+						previous.usage,
 						usage,
-						previous && event.message.timestamp - previous.timestamp,
+						event.message.timestamp - previous.timestamp,
 					);
 					if (invalidation) streaming.cacheInvalidation.set(invalidation);
 				}

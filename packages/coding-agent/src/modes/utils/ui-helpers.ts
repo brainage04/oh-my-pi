@@ -579,12 +579,17 @@ export class UiHelpers {
 				ctx.transcriptBlocks.set(message, assistant.block);
 				const usage = message.usage;
 				const explained = sessionContext.cacheMissExplainedAt?.[i] ?? false;
-				if (cfgDisplayCacheMissMarker.get(ctx.settings) && !explained) {
-					const previous = ctx.lastAssistantMessage;
+				const previous = ctx.lastAssistantMessage;
+				if (
+					cfgDisplayCacheMissMarker.get(ctx.settings) &&
+					!explained &&
+					previous?.provider === message.provider &&
+					previous.model === message.model
+				) {
 					const invalidation = detectCacheInvalidation(
-						previous?.usage,
+						previous.usage,
 						usage,
-						previous && message.timestamp - previous.timestamp,
+						message.timestamp - previous.timestamp,
 					);
 					if (invalidation) assistant.cacheInvalidation.set(invalidation);
 				}
@@ -933,13 +938,15 @@ export class UiHelpers {
 		// Reseed the cache-invalidation baseline from the surviving transcript
 		// (mirrors the replay path's billed-usage rule).
 		let baseline: AssistantMessage | undefined;
-		for (let i = context.messages.length - 1; i >= 0; i--) {
-			const candidate = context.messages[i]!;
-			if (candidate.role !== "assistant") continue;
-			const usage = candidate.usage;
-			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
-				baseline = candidate;
-				break;
+		if (!context.nextCacheMissExplained) {
+			for (let i = context.messages.length - 1; i >= 0; i--) {
+				const candidate = context.messages[i]!;
+				if (candidate.role !== "assistant") continue;
+				const usage = candidate.usage;
+				if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
+					baseline = candidate;
+					break;
+				}
 			}
 		}
 		ctx.lastAssistantMessage = baseline;

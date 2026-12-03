@@ -18,6 +18,7 @@ export function detectCacheInvalidation(
 ): CacheInvalidation | undefined {
 	if (!prev) return undefined;
 	if (current.cacheWrite === 0) {
+		if (prev.cacheRead <= 0) return undefined;
 		if (elapsedMs === undefined || elapsedMs <= IMPLICIT_CACHE_IDLE_GAP_MS) return undefined;
 		const previousFootprint = prev.input + prev.cacheRead + prev.cacheWrite;
 		if (previousFootprint < MIN_CACHE_FOOTPRINT || current.input < MIN_CACHE_FOOTPRINT) return undefined;

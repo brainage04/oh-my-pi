@@ -17,12 +17,22 @@ const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const RENDER_WIDTH = 120;
 const FOOTPRINT = 10_000;
 
-function turn(text: string, warm: boolean, timestamp: number, overrides: Partial<AssistantMessage> = {}): AssistantMessage {
+function turn(
+	text: string,
+	warm: boolean,
+	timestamp: number,
+	overrides: Partial<AssistantMessage> = {},
+): AssistantMessage {
 	return assistant(text, {
 		provider: "openai-codex",
 		model: "gpt-6.1-sol",
 		timestamp,
-		usage: { ...assistant().usage, input: warm ? 1 : FOOTPRINT, cacheRead: warm ? FOOTPRINT : 0, totalTokens: warm ? FOOTPRINT + 1 : FOOTPRINT },
+		usage: {
+			...assistant().usage,
+			input: warm ? 1 : FOOTPRINT,
+			cacheRead: warm ? FOOTPRINT : 0,
+			totalTokens: warm ? FOOTPRINT + 1 : FOOTPRINT,
+		},
 		...overrides,
 	});
 }
@@ -36,26 +46,52 @@ function fixture(manager = SessionManager.inMemory()) {
 	return { ctx, manager, helpers: new UiHelpers(ctx), controller: new EventController(ctx) };
 }
 
-function replicaText(ctx: InteractiveModeContext, manager: SessionManager): string {
+function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafId?: string): string {
 	const helpers = new UiHelpers(ctx);
-	const replica = new TranscriptReplica({
-		mode: ctx,
-		shell: ctx.shell,
-		display: {
-			toolOutputExpanded: signal(false), toolActivity: signal("detailed"), hideThinking: signal(false),
-			proseOnlyThinking: signal(false), expandThinkingBlocks: signal(false), showImages: signal(false),
-			renderSvg: signal(false), renderEmbeds: signal(false), figureCell: signal(undefined), figureRows: signal(undefined),
-			tableCharts: signal(true), shellVisualization: signal(true), mcpMarkdown: signal(false), readPreview: signal(false),
+	const replica = new TranscriptReplica(
+		{
+			mode: ctx,
+			shell: ctx.shell,
+			display: {
+				toolOutputExpanded: signal(false),
+				toolActivity: signal("detailed"),
+				hideThinking: signal(false),
+				proseOnlyThinking: signal(false),
+				expandThinkingBlocks: signal(false),
+				showImages: signal(false),
+				renderSvg: signal(false),
+				renderEmbeds: signal(false),
+				figureCell: signal(undefined),
+				figureRows: signal(undefined),
+				tableCharts: signal(true),
+				shellVisualization: signal(true),
+				mcpMarkdown: signal(false),
+				readPreview: signal(false),
+			},
+			messages: {
+				expanded: () => false,
+				activityVisible: () => true,
+				advisorCollapsedLines: () => 0,
+				renderer: () => undefined,
+				onRenderError: () => {},
+				imageLinks: () => undefined,
+				skillPath: () => undefined,
+				actions: () => false,
+				hour12: () => undefined,
+				promptZones: () => false,
+				magicKeywords: () => [],
+				onUserAction: () => {},
+			},
+			replaySteps: (target, context) => helpers.replaySteps(target, context),
 		},
-		messages: {
-			expanded: () => false, activityVisible: () => true, advisorCollapsedLines: () => 0,
-			renderer: () => undefined, onRenderError: () => {}, imageLinks: () => undefined, skillPath: () => undefined,
-			actions: () => false, hour12: () => undefined, promptZones: () => false, magicKeywords: () => [], onUserAction: () => {},
-		},
-		replaySteps: (target, context) => helpers.replaySteps(target, context),
-	}, manager.getBranch().filter(isTranscriptEntry), false);
+		manager.getBranch(leafId).filter(isTranscriptEntry),
+		false,
+	);
 	try {
-		return replica.blocks().map(block => blockText(block, RENDER_WIDTH)).join("\n");
+		return replica
+			.blocks()
+			.map(block => blockText(block, RENDER_WIDTH))
+			.join("\n");
 	} finally {
 		replica.dispose();
 	}
@@ -97,6 +133,18 @@ describe("cache miss lifecycle suppression", () => {
 		expect(replicaText(ctx, manager)).not.toContain("cache miss");
 	});
 
+	it("uses the selected branch's reset metadata without silencing genuine misses", () => {
+		const { ctx, manager } = fixture();
+		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
+		const missedId = manager.appendMessage(turn("Unexplained cache miss", false, FIVE_HOURS_MS + 1));
+		manager.branch(previousId);
+		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
+		const resetId = manager.appendMessage(turn("Explained cold reply", false, FIVE_HOURS_MS + 1));
+		expect(replicaText(ctx, manager, missedId)).toContain("cache miss");
+		manager.branch(missedId);
+		expect(replicaText(ctx, manager, resetId)).not.toContain("cache miss");
+	});
+
 	it("does not claim cache loss when caching was disabled for two cold Anthropic turns", () => {
 		const previous = turn("Cold previous", false, 1, { provider: "anthropic", model: "claude-test" });
 		const current = turn("Cold current", false, FIVE_HOURS_MS + 1, { provider: "anthropic", model: "claude-test" });
@@ -126,7 +174,12 @@ describe("cache miss lifecycle suppression", () => {
 		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
 		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		const aborted = assistant([], { provider: "openai-codex", model: "gpt-6.1-sol", timestamp: FIVE_HOURS_MS, stopReason: "aborted" });
+		const aborted = assistant([], {
+			provider: "openai-codex",
+			model: "gpt-6.1-sol",
+			timestamp: FIVE_HOURS_MS,
+			stopReason: "aborted",
+		});
 		const current = turn("Successful retry", false, FIVE_HOURS_MS + 1);
 		for (const message of [aborted, current]) {
 			manager.appendMessage(message);
