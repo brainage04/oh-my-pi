@@ -16,6 +16,7 @@ import { blockText, transcriptText } from "./helpers/transcript-text";
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const RENDER_WIDTH = 120;
 const FOOTPRINT = 10_000;
+const CACHE_MISS_LABEL = "cache miss · 10K tokens";
 
 function turn(
 	text: string,
@@ -133,16 +134,28 @@ describe("cache miss lifecycle suppression", () => {
 		expect(replicaText(ctx, manager)).not.toContain("cache miss");
 	});
 
+	it("preserves compaction suppression when a dangling tool call rewrites the assistant", () => {
+		const { ctx, manager, helpers } = fixture();
+		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
+		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
+		const current = turn("Reply before interruption", false, FIVE_HOURS_MS + 1);
+		current.content.push({ type: "toolCall", id: "unpaired-call", name: "bash", arguments: { command: "pwd" } });
+		manager.appendMessage(current);
+		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
+		expect(replicaText(ctx, manager)).not.toContain(CACHE_MISS_LABEL);
+	});
+
 	it("uses the selected branch's reset metadata without silencing genuine misses", () => {
 		const { ctx, manager } = fixture();
 		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
-		const missedId = manager.appendMessage(turn("Unexplained cache miss", false, FIVE_HOURS_MS + 1));
+		const missedId = manager.appendMessage(turn("Reply after idle", false, FIVE_HOURS_MS + 1));
 		manager.branch(previousId);
 		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
 		const resetId = manager.appendMessage(turn("Explained cold reply", false, FIVE_HOURS_MS + 1));
-		expect(replicaText(ctx, manager, missedId)).toContain("cache miss");
+		expect(replicaText(ctx, manager, missedId)).toContain(CACHE_MISS_LABEL);
 		manager.branch(missedId);
-		expect(replicaText(ctx, manager, resetId)).not.toContain("cache miss");
+		expect(replicaText(ctx, manager, resetId)).not.toContain(CACHE_MISS_LABEL);
 	});
 
 	it("does not claim cache loss when caching was disabled for two cold Anthropic turns", () => {
