@@ -4672,6 +4672,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 			throw error;
 		}
+		this.lastAssistantMessage = undefined;
 		this.goalModePaused = false;
 		this.session.setGoalModeState(state);
 		this.goalModeEnabled = true;
@@ -4698,6 +4699,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		using _hold = this.#holdModeChanges();
 		// Not gated on goalModeEnabled: a pause's goal_updated clears that flag before this runs.
 		await this.#removeGoalToolPreservingRoster();
+		this.lastAssistantMessage = undefined;
 		const currentState = this.session.getGoalModeState();
 		if (options?.reason === "completed") {
 			this.session.setGoalModeState(undefined);
