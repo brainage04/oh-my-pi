@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
 import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import type { FetchImpl, Message, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
+import type { FetchImpl, Message, Model, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
 import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
 import { withOfficialAnthropicEndpoint } from "../../ai/test/helpers";
 import { useSessionHarness } from "./helpers/agent-session-9";
@@ -11,7 +11,7 @@ const FOOTPRINT = 10_000;
 const SYSTEM_PROMPT = ["The system prompt remains unchanged."];
 const TURNS = 3;
 const RESET_TURN = TURNS - 1;
-const MODEL = getTestModel("anthropic", model => model.api === "anthropic-messages");
+const MODEL = getTestModel("anthropic", model => model.api === "anthropic-messages") as Model<"anthropic-messages">;
 const h = useSessionHarness({ anthropic: "test-key" });
 
 describe("Anthropic inherited system-prompt evidence", () => {
