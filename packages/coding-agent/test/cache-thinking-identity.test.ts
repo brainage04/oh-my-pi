@@ -14,6 +14,7 @@ import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
 import { signal } from "@oh-my-pi/pi-tui";
 import { useSessionHarness } from "./helpers/agent-session-8";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
+import { getTestModel } from "./helpers/model-fixtures";
 import { assistant, emit, useEventControllerEnv } from "./helpers/t-coding-agen-1";
 import { blockText, transcriptText } from "./helpers/transcript-text";
 
@@ -23,11 +24,13 @@ const FOOTPRINT = 10_000;
 const WIDTH = 120;
 const LABEL = "cache miss · 10K tokens";
 const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
+const CODEX_MODEL = getTestModel("openai-codex", model => model.reasoning);
+const ANTHROPIC_MODEL = getTestModel("anthropic", model => model.reasoning);
 
-function turn(warm: boolean, timestamp: number): AssistantMessage {
+function turn(warm: boolean, timestamp: number, model = CODEX_MODEL): AssistantMessage {
 	return assistant(warm ? "Warm reply" : "Cold reply", {
-		provider: "openai-codex",
-		model: "gpt-6.1-sol",
+		provider: model.provider,
+		model: model.id,
 		timestamp,
 		usage: {
 			...assistant().usage,
@@ -42,15 +45,16 @@ describe("thinking changes and effective cache identity", () => {
 	useEventControllerEnv();
 
 	it.each([
-		{ name: "ordinary", fork: false, sameIdentity: false, pinned: false, changed: false },
-		{ name: "inherited fork", fork: true, sameIdentity: false, pinned: false, changed: true },
-		{ name: "inherited key equals fallback", fork: true, sameIdentity: true, pinned: false, changed: false },
-		{ name: "caller replaced inherited key", fork: true, sameIdentity: false, pinned: true, changed: false },
+		{ name: "ordinary", fork: false, sameIdentity: false, pinned: false, changed: false, explained: false, model: CODEX_MODEL },
+		{ name: "inherited fork", fork: true, sameIdentity: false, pinned: false, changed: true, explained: true, model: CODEX_MODEL },
+		{ name: "inherited key equals fallback", fork: true, sameIdentity: true, pinned: false, changed: false, explained: false, model: CODEX_MODEL },
+		{ name: "caller replaced inherited key", fork: true, sameIdentity: false, pinned: true, changed: false, explained: false, model: CODEX_MODEL },
+		{ name: "non-Codex inherited fork", fork: true, sameIdentity: false, pinned: false, changed: true, explained: false, model: ANTHROPIC_MODEL },
 	])(
 		"renders idle misses according to effective identity for $name",
-		async ({ fork, sameIdentity, pinned, changed }) => {
+		async ({ fork, sameIdentity, pinned, changed, explained, model }) => {
 			let manager = SessionManager.create(harness.cwd, path.join(harness.cwd, `source-${fork}`));
-			manager.appendMessage(turn(true, 1));
+			manager.appendMessage(turn(true, 1, model));
 			await manager.flush();
 			if (fork)
 				manager = await SessionManager.forkFrom(
@@ -60,6 +64,7 @@ describe("thinking changes and effective cache identity", () => {
 				);
 			const { session } = harness.create({
 				sessionManager: manager,
+				model,
 				agent: { promptCacheKey: manager.getHeader()?.providerPromptCacheKey },
 				config: {
 					providerPromptCacheKeySource: fork ? "fork" : undefined,
@@ -148,18 +153,18 @@ describe("thinking changes and effective cache identity", () => {
 				}
 				expect(markers(replicaText())).toBe(count);
 			};
-			await finish(turn(false, IDLE_MS + 1));
-			expectMarkers(changed ? 0 : 1);
-			await finish(turn(true, IDLE_MS + 2));
-			await finish(turn(false, IDLE_MS * 2 + 2));
-			expectMarkers(changed ? 1 : 2);
+			await finish(turn(false, IDLE_MS + 1, model));
+			expectMarkers(explained ? 0 : 1);
+			await finish(turn(true, IDLE_MS + 2, model));
+			await finish(turn(false, IDLE_MS * 2 + 2, model));
+			expectMarkers(explained ? 1 : 2);
 			expect(
 				manager
 					.getBranch()
 					.filter(
 						entry => entry.type === "custom" && entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
 					),
-			).toHaveLength(changed ? 1 : 0);
+			).toHaveLength(explained ? 1 : 0);
 		},
 	);
 
@@ -176,6 +181,7 @@ describe("thinking changes and effective cache identity", () => {
 			const key = manager.getHeader()?.providerPromptCacheKey;
 			const { session } = harness.create({
 				sessionManager: manager,
+				model: CODEX_MODEL,
 				agent: { promptCacheKey: key },
 				config: { providerPromptCacheKeySource: "fork", providerSessionId: sameIdentity ? key : undefined },
 			});
@@ -211,6 +217,7 @@ describe("thinking changes and effective cache identity", () => {
 			expect(normalized).not.toBe(inherited);
 			const { session } = harness.create({
 				sessionManager: manager,
+				model: CODEX_MODEL,
 				agent: { promptCacheKey: inherited },
 				config: { providerPromptCacheKeySource: "fork", providerSessionId: normalized },
 			});
