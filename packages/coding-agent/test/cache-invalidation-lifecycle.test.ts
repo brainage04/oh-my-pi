@@ -1,13 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { TranscriptReplica } from "@oh-my-pi/pi-coding-agent/modes/interactive/transcript-replica";
 import { cfgDisplayCacheMissMarker } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { isTranscriptEntry } from "@oh-my-pi/pi-coding-agent/session/session-context";
+import { buildSessionContext, isTranscriptEntry } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { detectCacheInvalidation } from "@oh-my-pi/pi-coding-agent/session/transcript/cache-invalidation-marker";
+import { SILENT_ABORT_MARKER } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { signal } from "@oh-my-pi/pi-tui";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, useEventControllerEnv } from "./helpers/t-coding-agen-1";
@@ -15,6 +16,8 @@ import { blockText, transcriptText } from "./helpers/transcript-text";
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const RENDER_WIDTH = 120;
+const BILLED_ATTEMPT_COST = 0.030064;
+const BILLED_ATTEMPT_COST_LABEL = "$0.030064";
 const FOOTPRINT = 10_000;
 const CACHE_MISS_LABEL = "cache miss · 10K tokens";
 const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
@@ -92,6 +95,7 @@ async function expectRecordedEvent(
 
 function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafId?: string): string {
 	const helpers = new UiHelpers(ctx);
+	const branch = manager.getBranch(leafId);
 	const replica = new TranscriptReplica(
 		{
 			mode: ctx,
@@ -128,8 +132,9 @@ function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafI
 			},
 			replaySteps: (target, context) => helpers.replaySteps(target, context),
 		},
-		manager.getBranch(leafId).filter(isTranscriptEntry),
+		branch.filter(isTranscriptEntry),
 		false,
+		branch.at(-1)?.id,
 	);
 	try {
 		return replica
@@ -148,6 +153,156 @@ async function finish(controller: EventController, message: AssistantMessage): P
 
 describe("cache miss lifecycle suppression", () => {
 	useEventControllerEnv();
+
+	it.each([
+		{ stopReason: "stop", errorMessage: undefined, label: "No visible response" },
+		{ stopReason: "aborted", errorMessage: "Aborted by user", label: "Aborted attempt" },
+		{ stopReason: "aborted", errorMessage: SILENT_ABORT_MARKER, label: "Aborted attempt" },
+	] as const)("retains a billed empty $stopReason attempt live and on replay ($errorMessage)", async attempt => {
+		const { ctx, manager, controller } = fixture();
+		const message = turn("", false, 1, {
+			stopReason: attempt.stopReason,
+			errorMessage: attempt.errorMessage,
+			content: [],
+			usage: {
+				...turn("", false, 1).usage,
+				cost: { ...assistant().usage.cost, total: BILLED_ATTEMPT_COST },
+			},
+		});
+		manager.appendMessage(message);
+		await finish(controller, message);
+		const replay = fixture(manager);
+		replay.helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+		for (const text of [
+			transcriptText(ctx.shell, RENDER_WIDTH),
+			transcriptText(replay.ctx.shell, RENDER_WIDTH),
+			replicaText(ctx, manager),
+		]) {
+			expect(text.split(attempt.label).length - 1).toBe(1);
+			expect(text).toContain(`${attempt.label} · ${BILLED_ATTEMPT_COST_LABEL}`);
+			expect(text).not.toContain(SILENT_ABORT_MARKER);
+		}
+	});
+
+	it.each([
+		{ stopReason: "toolUse", mixed: false, attemptLabels: 0 },
+		{ stopReason: "toolUse", mixed: true, attemptLabels: 0 },
+		{ stopReason: "aborted", mixed: false, attemptLabels: 1 },
+		{ stopReason: "aborted", mixed: true, attemptLabels: 1 },
+	] as const)(
+		"labels a billed $stopReason tool attempt once across live, replay and replica (mixed=$mixed)",
+		async ({ stopReason, mixed, attemptLabels }) => {
+			const { ctx, manager, controller } = fixture();
+			const calls: ToolCall[] = [
+				{ type: "toolCall", id: "attempt-tool-1", name: "bash", arguments: { command: "pwd" } },
+				{ type: "toolCall", id: "attempt-tool-2", name: "bash", arguments: { command: "ls" } },
+			];
+			const message = turn("", false, 1, {
+				stopReason,
+				errorMessage: stopReason === "aborted" ? "Aborted by user" : undefined,
+				content: mixed
+					? [
+							{ type: "text", text: "Partial introduction" },
+							calls[0]!,
+							{ type: "text", text: "Partial progress" },
+							calls[1]!,
+							{ type: "thinking", thinking: " " },
+						]
+					: [calls[0]!],
+				usage: {
+					...turn("", false, 1).usage,
+					cost: { ...assistant().usage.cost, total: BILLED_ATTEMPT_COST },
+				},
+			});
+			manager.appendMessage(message);
+			await emit(controller, "message_start", { message: assistant() });
+			for (const call of message.content) {
+				if (call.type !== "toolCall") continue;
+				await emit(controller, "message_update", {
+					message,
+					assistantMessageEvent: {
+						type: "toolcall_end",
+						contentIndex: message.content.indexOf(call),
+						toolCall: call,
+						partial: message,
+					},
+				});
+			}
+			await emit(controller, "message_end", { message });
+			for (const call of message.content) {
+				if (call.type !== "toolCall") continue;
+				const result: ToolResultMessage = {
+					role: "toolResult",
+					toolCallId: call.id,
+					toolName: call.name,
+					content: [{ type: "text", text: `Result for ${call.id}` }],
+					isError: stopReason === "aborted",
+					timestamp: message.timestamp + 1,
+				};
+				await emit(controller, "tool_execution_start", {
+					toolCallId: call.id,
+					toolName: call.name,
+					args: call.arguments,
+				});
+				await emit(controller, "tool_execution_end", {
+					toolCallId: call.id,
+					toolName: call.name,
+					result: { content: result.content },
+					isError: result.isError,
+				});
+				manager.appendMessage(result);
+			}
+			const replay = fixture(manager);
+			replay.helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+			for (const text of [
+				transcriptText(ctx.shell, RENDER_WIDTH),
+				transcriptText(replay.ctx.shell, RENDER_WIDTH),
+				replicaText(ctx, manager),
+			]) {
+				expect(text).toContain("Result for attempt-tool-1");
+				expect(text).not.toContain("No visible response");
+				expect(text.split("Aborted attempt").length - 1).toBe(attemptLabels);
+				if (mixed) {
+					expect(text).toContain("Partial introduction");
+					expect(text).toContain("Partial progress");
+				}
+				if (attemptLabels) expect(text).toContain(BILLED_ATTEMPT_COST_LABEL);
+			}
+		},
+	);
+
+	it.each(["stop", "aborted"] as const)(
+		"keeps a trailing discarded billed %s attempt in full replay and the selected replica",
+		async stopReason => {
+			const { ctx, manager, helpers } = fixture();
+			const userId = manager.appendMessage({ role: "user", content: "Request before discard", timestamp: 0 });
+			const discardedId = manager.appendMessage(
+				turn("", false, 1, {
+					content: stopReason === "aborted" ? [{ type: "text", text: "Discarded partial answer" }] : [],
+					stopReason,
+					errorMessage: stopReason === "aborted" ? "Aborted by user" : undefined,
+					usage: {
+						...turn("", false, 1).usage,
+						cost: { ...assistant().usage.cost, total: BILLED_ATTEMPT_COST },
+					},
+				}),
+			);
+			await manager.discardEntryDurably(discardedId);
+			const selectedLeafId = manager.getBranch().at(-1)!.id;
+			manager.branch(userId);
+			manager.appendMessage(turn("Unrelated branch reply", false, 2));
+			const selectedContext = buildSessionContext(manager.getEntries(), selectedLeafId, undefined, {
+				transcript: true,
+			});
+			helpers.renderSessionContext(selectedContext);
+			for (const text of [transcriptText(ctx.shell, RENDER_WIDTH), replicaText(ctx, manager, selectedLeafId)]) {
+				expect(text.split(stopReason === "aborted" ? "Aborted attempt" : "No visible response").length - 1).toBe(1);
+				expect(text).toContain(BILLED_ATTEMPT_COST_LABEL);
+				expect(text).not.toContain("Unrelated branch reply");
+				if (stopReason === "aborted") expect(text).toContain("Discarded partial answer");
+			}
+		},
+	);
 
 	it.each([
 		{ from: "none", to: "vibe", resets: true },
