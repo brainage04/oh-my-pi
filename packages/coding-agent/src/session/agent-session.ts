@@ -5431,6 +5431,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (event.type === "message_end" && event.message.role === "assistant") {
 			event.message.completedAt = Date.now();
 			this.#tools.bindReplyToCapturedPrompt(event.message);
+			const servingCredentialHash = recordCredentialPin(
+				this.#modelRegistry.authStorage,
+				this.sessionManager,
+				this.sessionId,
+				event.message.provider,
+				event.message.credentialId,
+			);
+			if (event.message.credentialId !== undefined) event.message.servingCredentialHash = servingCredentialHash;
 		}
 		// Turn-boundary maintenance awaits this commit before draining steering;
 		// extension notifications must not own or delay the persistence work.
@@ -5604,15 +5612,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					},
 					costUsd: assistantMsg.usage.cost.total,
 				});
-				// Persist which account served this turn so a resumed process can
-				// re-pin it and keep the provider's account-scoped prompt cache
-				// warm (broker-mode sticky routing is process-local).
-				recordCredentialPin(
-					this.#modelRegistry.authStorage,
-					this.sessionManager,
-					this.sessionId,
-					assistantMsg.provider,
-				);
 			}
 			if (event.message.role === "toolResult") {
 				const { toolName, toolCallId, isError, content } = event.message;
@@ -8309,7 +8308,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	recordProviderRequestCacheState(prompt: string[], payload: unknown, model: Model): void {
-		const { thinkingConfigDigest, cacheKeyDigest, effortConfigDigest, anthropicSpeed } =
+		const { thinkingConfigDigest, cacheKeyDigest, effortConfigDigest, anthropicSpeed, openaiTier, systemPrompt } =
 			this.#providerBoundary.requestCacheState(payload, model);
 		this.#tools.recordProviderRequestCacheState(
 			prompt,
@@ -8317,6 +8316,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			cacheKeyDigest,
 			effortConfigDigest,
 			anthropicSpeed,
+			openaiTier,
+			systemPrompt ?? null,
 		);
 	}
 

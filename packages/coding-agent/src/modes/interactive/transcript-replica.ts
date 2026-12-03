@@ -65,7 +65,7 @@ export class TranscriptReplica {
 	readonly #transcript = new Transcript();
 
 	/** `clipped`: the entries are a later part of the session, so the run they open in may have started above them. */
-	constructor(host: ReplicaHost, entries: readonly TranscriptEntryLike[], clipped: boolean) {
+	constructor(host: ReplicaHost, entries: readonly TranscriptEntryLike[], clipped: boolean, contextLeafId?: string) {
 		const mode = host.mode;
 		const transcript = this.#transcript;
 		const presenter = new TranscriptPresenter({
@@ -117,7 +117,7 @@ export class TranscriptReplica {
 			presentExecRun: (run, options) => drawn(presenter.presentExecRun(run, options)),
 		};
 
-		const leafId = entries.at(-1)?.id;
+		const leafId = contextLeafId ?? entries.at(-1)?.id;
 		const allEntries = mode.viewSession.sessionManager.getEntries();
 		const context = buildSessionContext(allEntries, leafId, undefined, { transcript: true });
 		const selected = new Map(entries.map(entry => [entry.id, entry]));
@@ -128,7 +128,9 @@ export class TranscriptReplica {
 		const ids = context.transcriptEntryIds ?? [];
 		const start = ids.findIndex(id => id !== undefined && selected.has(id));
 		let end = ids.length;
-		while (end > start && !selected.has(ids[end - 1] ?? "")) end--;
+		if (contextLeafId === undefined) {
+			while (end > start && !selected.has(ids[end - 1] ?? "")) end--;
+		}
 		const replayed: { readonly entry: TranscriptEntryLike; readonly message: AgentMessage }[] = [];
 		for (let index = Math.max(start, 0); index < end; index++) {
 			const id = ids[index];

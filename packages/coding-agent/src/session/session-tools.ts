@@ -1889,7 +1889,6 @@ export class SessionTools {
 	recordPrimaryModelCall(prompt: string[]): void {
 		this.#restoredTranscript = undefined;
 		this.#capturedPromptDigest = systemPromptDigest(this.baseOfSystemPrompt(prompt));
-		this.recordProviderRequestCacheState(prompt);
 	}
 
 	recordProviderRequestCacheState(
@@ -1898,8 +1897,11 @@ export class SessionTools {
 		cacheKeyDigest?: string,
 		effortConfigDigest?: string | null,
 		anthropicSpeed?: "fast" | "standard",
+		openaiTier?: string | null,
+		requestPrompt?: string[] | null,
 	): void {
-		const digest = systemPromptDigest(normalizeSystemPrompts(prompt));
+		const digest =
+			requestPrompt === null ? undefined : systemPromptDigest(normalizeSystemPrompts(requestPrompt ?? prompt));
 		const hookOverride = prompt === this.#lastTurnSystemPromptOverride?.prompt;
 		const branch = this.#host.sessionManager.getBranchView();
 		let scan = this.#requestCacheStateScan;
@@ -1922,22 +1924,24 @@ export class SessionTools {
 		scan.scanned = branch.length;
 		this.#requestCacheStateScan = scan;
 		if (
-			scan.data?.systemPromptDigest === digest &&
+			scan.data?.systemPromptDigest === (digest ?? null) &&
 			scan.data.hookOverride === hookOverride &&
 			(thinkingConfigDigest === undefined || scan.data.thinkingConfigDigest === thinkingConfigDigest) &&
 			(cacheKeyDigest === undefined || scan.data.cacheKeyDigest === cacheKeyDigest) &&
 			(effortConfigDigest === undefined || scan.data.effortConfigDigest === effortConfigDigest) &&
-			(anthropicSpeed === undefined || scan.data.anthropicSpeed === anthropicSpeed)
+			(anthropicSpeed === undefined || scan.data.anthropicSpeed === anthropicSpeed) &&
+			scan.data.openaiTier === openaiTier
 		) {
 			return;
 		}
 		this.#host.sessionManager.appendCustomEntry(PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, {
-			systemPromptDigest: digest,
+			systemPromptDigest: digest ?? null,
 			hookOverride,
 			...(thinkingConfigDigest !== undefined && { thinkingConfigDigest }),
 			...(cacheKeyDigest !== undefined && { cacheKeyDigest }),
 			...(effortConfigDigest !== undefined && { effortConfigDigest }),
 			...(anthropicSpeed !== undefined && { anthropicSpeed }),
+			...(openaiTier !== undefined && { openaiTier }),
 		});
 	}
 

@@ -787,7 +787,11 @@ export interface InteractiveModeContext {
 	 * rewind page's turns). `clipped`: the entries are a later part of the session, so the run they
 	 * open in may have started above them. Dispose it when the page closes.
 	 */
-	createTranscriptReplica(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica;
+	createTranscriptReplica(
+		entries: readonly TranscriptEntryLike[],
+		clipped: boolean,
+		contextLeafId?: string,
+	): TranscriptReplica;
 	/**
 	 * Mount a tool call's block: a tool card, or a reply block for a built-in `write` to a reply
 	 * URL (`out://`). Wired to the display flags; registers nothing in {@link pendingTools}.

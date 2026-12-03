@@ -3,6 +3,7 @@
 import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { CompactionPreparation } from "@oh-my-pi/pi-agent-core/compaction";
 import type { AssistantMessage, ImageContent, Message, Model, SimpleStreamOptions, TextContent } from "@oh-my-pi/pi-ai";
+import { serviceTierFamily } from "@oh-my-pi/pi-ai";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import type { Settings } from "../config/settings";
@@ -30,6 +31,8 @@ import {
 	cfgProvidersOpenrouterVariant,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
+
+const CACHE_STATE_HASH_RADIX = 16;
 
 export function inheritedProviderPromptCacheKey(sessionManager: SessionManager): string | undefined {
 	const key = sessionManager.getHeader()?.providerPromptCacheKey;
@@ -59,6 +62,17 @@ export interface SessionProviderBoundaryHost {
 	runToolCallIds(): ReadonlySet<string>;
 }
 
+function requestPromptText(content: unknown, blockType: "text" | "input_text"): string[] | undefined {
+	if (typeof content === "string") return [content];
+	if (!Array.isArray(content)) return undefined;
+	const text: string[] = [];
+	for (const block of content) {
+		if (!isRecord(block) || block.type !== blockType || typeof block.text !== "string") return undefined;
+		text.push(block.text);
+	}
+	return text;
+}
+
 /** Owns the transformations at the session/provider boundary. */
 export class SessionProviderBoundary {
 	readonly #host: SessionProviderBoundaryHost;
@@ -71,6 +85,8 @@ export class SessionProviderBoundary {
 		payload: unknown,
 		model: Model,
 	): {
+		systemPrompt?: string[];
+		openaiTier?: string | null;
 		thinkingConfigDigest?: string | null;
 		effortConfigDigest?: string | null;
 		cacheKeyDigest?: string;
@@ -79,6 +95,37 @@ export class SessionProviderBoundary {
 		if (!isRecord(payload)) return {};
 		let config: unknown;
 		let effortConfigDigest: string | null | undefined;
+		let systemPrompt: string[] | undefined;
+		if (model.api === "anthropic-messages" && !(model as Model<"anthropic-messages">).compat.bedrockMessagesApi) {
+			systemPrompt = payload.system === undefined ? [] : requestPromptText(payload.system, "text");
+		} else if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
+			if (
+				!payload.previous_response_id &&
+				(payload.instructions === undefined || typeof payload.instructions === "string") &&
+				(payload.input === undefined || typeof payload.input === "string" || Array.isArray(payload.input))
+			) {
+				systemPrompt = payload.instructions === undefined ? [] : [payload.instructions as string];
+				if (Array.isArray(payload.input)) {
+					for (const item of payload.input) {
+						if (!isRecord(item) || (item.role !== "developer" && item.role !== "system")) break;
+						const text = requestPromptText(item.content, "input_text");
+						if (text === undefined) {
+							systemPrompt = undefined;
+							break;
+						}
+						systemPrompt.push(...text);
+					}
+				}
+			}
+		}
+		const openaiTier =
+			serviceTierFamily(model) !== "openai"
+				? null
+				: typeof payload.service_tier === "string"
+					? payload.service_tier
+					: payload.service_tier === undefined
+						? "auto"
+						: undefined;
 		switch (model.api) {
 			case "anthropic-messages":
 				if ((model as Model<"anthropic-messages">).compat.bedrockMessagesApi) return {};
@@ -88,24 +135,29 @@ export class SessionProviderBoundary {
 				];
 				effortConfigDigest =
 					isRecord(payload.output_config) && payload.output_config.effort !== undefined
-						? Bun.hash.wyhash(JSON.stringify(payload.output_config.effort)).toString(16)
+						? Bun.hash.wyhash(JSON.stringify(payload.output_config.effort)).toString(CACHE_STATE_HASH_RADIX)
 						: null;
 				break;
 			case "openai-responses":
-				return { cacheKeyDigest: Bun.hash.wyhash(JSON.stringify(payload.prompt_cache_key ?? null)).toString(16) };
 			case "openai-codex-responses":
 				return {
+					systemPrompt,
+					openaiTier,
 					thinkingConfigDigest:
 						isRecord(payload.reasoning) && payload.reasoning.effort !== undefined
-							? Bun.hash.wyhash(JSON.stringify(payload.reasoning.effort)).toString(16)
+							? Bun.hash.wyhash(JSON.stringify(payload.reasoning.effort)).toString(CACHE_STATE_HASH_RADIX)
 							: null,
-					cacheKeyDigest: Bun.hash.wyhash(JSON.stringify(payload.prompt_cache_key ?? null)).toString(16),
+					cacheKeyDigest: Bun.hash
+						.wyhash(JSON.stringify(payload.prompt_cache_key ?? null))
+						.toString(CACHE_STATE_HASH_RADIX),
 				};
 			default:
 				return {};
 		}
 		return {
-			thinkingConfigDigest: Bun.hash.wyhash(JSON.stringify(config)).toString(16),
+			thinkingConfigDigest: Bun.hash.wyhash(JSON.stringify(config)).toString(CACHE_STATE_HASH_RADIX),
+			systemPrompt,
+			openaiTier,
 			effortConfigDigest,
 			anthropicSpeed: payload.speed === "fast" ? "fast" : "standard",
 		};
