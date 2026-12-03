@@ -371,8 +371,12 @@ export class RemoteAgentSession implements AgentViewSession {
 			getEntries: () => [...this.#entries],
 			getBranch: fromId => this.#entryIndex.pathTo(fromId),
 			getLeafId: () => this.#entryIndex.leafId(),
-			getLastCacheResetId: () =>
-				(this.#cacheResetTracker ??= new CacheResetTracker()).sync(this.#entryIndex.branchView()),
+			getCacheMissReason: message => {
+				(this.#cacheResetTracker ??= new CacheResetTracker()).sync(this.#entryIndex.branchView(), id =>
+					this.#entryIndex.get(id),
+				);
+				return this.#cacheResetTracker.reasonFor(message);
+			},
 			getCompactionCount: () => this.#entryIndex.compactionCount(),
 			getConversationTip: () => conversationTip(this.#entries, this.#entryIndex.branchView()),
 			appendCustomEntry: (customType, data) => this.#appendCustomEntry(customType, data),

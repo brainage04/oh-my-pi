@@ -918,7 +918,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	streaming: AssistantView | undefined = undefined;
 	streamingMessage: AssistantMessage | undefined = undefined;
 	lastAssistantMessage: AssistantMessage | undefined = undefined;
-	lastAssistantCacheResetId: string | undefined = undefined;
 	servedModelTracker = new ServedModelTracker();
 	get working(): WorkingKind | undefined {
 		return this.#working.kind;

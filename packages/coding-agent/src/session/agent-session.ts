@@ -561,6 +561,7 @@ import { collectSubSessions, type SubSession } from "./sub-sessions";
 import { completionRecord, journalCompletion } from "./model-usage-journal";
 import {
 	PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
+	PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE,
 	type BranchSummaryEntry,
 	isAutomaticForkTrigger,
 	type NewSessionOptions,
@@ -587,7 +588,11 @@ import {
 } from "./session-manager";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { buildSessionMetadata } from "./session-metadata";
-import { SessionProviderBoundary, type SessionProviderBoundaryHost } from "./session-provider-boundary";
+import {
+	inheritedProviderPromptCacheKey,
+	SessionProviderBoundary,
+	type SessionProviderBoundaryHost,
+} from "./session-provider-boundary";
 import { SessionStatsTracker, type SessionStatsTrackerHost } from "./session-stats";
 import type { AiuTotals } from "./aiu-billing";
 import { sessionTreeAiu, sumSubagentTreeCost } from "../modes/agent-hub-runtime";
@@ -7482,7 +7487,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#adoptInheritedProviderPromptCacheKey(): void {
 		this.#clearInheritedProviderPromptCacheKey();
-		const key = this.sessionManager.getHeader()?.providerPromptCacheKey;
+		const key = inheritedProviderPromptCacheKey(this.sessionManager);
 		if (!key || this.agent.promptCacheKey !== undefined) return;
 		this.agent.promptCacheKey = key;
 		this.#inheritedProviderPromptCacheKey = key;
@@ -7505,7 +7510,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#retireInheritedProviderPromptCacheKey(): void {
-		if (this.#clearInheritedProviderPromptCacheKey() && this.model?.api === "openai-codex-responses") {
+		const inheritedKey = this.#inheritedProviderPromptCacheKey;
+		const retired = inheritedKey !== undefined && this.agent.promptCacheKey === inheritedKey;
+		const identityChanged = this.#clearInheritedProviderPromptCacheKey();
+		if (retired)
+			this.sessionManager.appendCustomEntry(PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE, {
+				sessionId: this.sessionManager.getSessionId(),
+			});
+		if (identityChanged && this.model?.api === "openai-codex-responses") {
 			this.sessionManager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
 		}
 	}
@@ -8553,6 +8565,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		cached.init = { ...init, systemPrompt: base, workPoolYieldItems: items.length > 0 ? [...items] : undefined };
 		this.sessionManager.appendSessionInit(cached.init);
+	}
+
+	recordProviderRequestCacheState(prompt: string[], payload: unknown, model: Model): void {
+		const { thinkingConfigDigest, cacheKeyDigest, effortConfigDigest, anthropicSpeed } =
+			this.#providerBoundary.requestCacheState(payload, model);
+		this.#tools.recordProviderRequestCacheState(
+			prompt,
+			thinkingConfigDigest,
+			cacheKeyDigest,
+			effortConfigDigest,
+			anthropicSpeed,
+		);
 	}
 
 	/** Marks streamed text as committed or buffered for turn-recovery replay decisions. */
@@ -16430,6 +16454,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 						forkTrigger: options.trigger,
 						providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
 							this.sessionManager.getHeader() ?? undefined,
+							this.sessionManager.getEntries(),
 						),
 					});
 					this.#restoreSamplingOverrides();

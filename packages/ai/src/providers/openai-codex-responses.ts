@@ -2640,6 +2640,7 @@ class CodexStreamProcessor {
 		finalizePendingResponsesToolCalls(output);
 
 		calculateCost(model, output.usage, output.timestamp);
+		output.reportedServiceTier = serviceTier;
 		output.serviceTier = applyCodexServiceTierPricing(
 			model,
 			output.usage,
