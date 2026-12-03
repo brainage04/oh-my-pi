@@ -30,6 +30,7 @@ import ttsrToolReminderTemplate from "../prompts/system/ttsr-tool-reminder.md" w
 import ttsrWarningTemplate from "../prompts/system/ttsr-warning.md" with { type: "text" };
 import type { AgentSessionEvent } from "./agent-session-events";
 import { escapeHarnessTags } from "./harness-tags";
+import { TTSR_CONTEXT_REMOVED_CUSTOM_TYPE } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { TtsrToolInspector } from "./ttsr-outputs";
 
@@ -854,6 +855,16 @@ export class TtsrCoordinator {
 							);
 						}),
 					);
+					if (
+						messages.some(
+							(message, index) =>
+								index > targetAssistantIndex &&
+								message.role === "assistant" &&
+								message.usage.input + message.usage.cacheRead + message.usage.cacheWrite > 0,
+						)
+					) {
+						this.#host.sessionManager.appendCustomEntry(TTSR_CONTEXT_REMOVED_CUSTOM_TYPE);
+					}
 				}
 				const injection = this.#getInjectionContent(ttsrInterruptTemplate);
 				if (injection) {

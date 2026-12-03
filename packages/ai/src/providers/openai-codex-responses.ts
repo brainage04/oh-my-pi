@@ -1841,6 +1841,7 @@ async function openCodexWebSocketTransport(
 				? requestContext.transformedBody.input
 				: [...chainCarriedInput, ...(websocketRequest.input ?? [])];
 		}
+		options?.onRequestPayload?.(websocketRequest, model);
 		recordCodexTurnRequestDiagnostics(websocketState, websocketRequest, "websocket", canAppendBeforeRequest);
 		const requestBodyForState = cloneJsonTree(requestContext.transformedBody);
 		// `onPayload` may rewrite the outgoing frame (e.g. drop `stream_options` or
@@ -1970,6 +1971,7 @@ async function openCodexSseTransport(
 	if (replacementWireBody !== undefined) {
 		wireBody = replacementWireBody as RequestBody;
 	}
+	options?.onRequestPayload?.(wireBody, model);
 	recordCodexTurnRequestDiagnostics(state, wireBody, "sse", canAppendBeforeRequest);
 	// SSE turns never chain, so later reads need only the per-turn knobs (summary
 	// delivery, service tier); copying the whole transcript would be wasted work.
@@ -2654,6 +2656,7 @@ class CodexStreamProcessor {
 		finalizePendingResponsesToolCalls(output);
 
 		calculateCost(model, output.usage, output.timestamp);
+		output.reportedServiceTier = serviceTier;
 		output.serviceTier = applyCodexServiceTierPricing(
 			model,
 			output.usage,

@@ -780,6 +780,8 @@ export interface StreamOptions {
 		model?: Model<Api>,
 		signal?: AbortSignal,
 	) => unknown | undefined | Promise<unknown | undefined>;
+	/** @internal Observes finalized provider payloads without replacing them. */
+	onRequestPayload?: (payload: unknown, model: Model<Api>) => void;
 	/**
 	 * Optional callback for provider response metadata after headers are received.
 	 * Standard Responses WS reports each physical handshake once with
@@ -1525,6 +1527,9 @@ export interface AssistantMessage {
 	model: string;
 	/** Stored credential row that produced this turn; absent for external or unknown keys. */
 	credentialId?: number;
+	/** Account scope resolved from the stored credential that served this response. */
+	servingCredentialHash?: string;
+	sessionMessageId?: string;
 	contextSnapshot?: ContextSnapshot;
 	retryRecovery?: AssistantRetryRecovery;
 	responseId?: string; // Provider-specific response/message identifier when the upstream API exposes one
@@ -1555,6 +1560,7 @@ export interface AssistantMessage {
 	 * the session's live setting may already have changed.
 	 */
 	serviceTier?: ServiceTier;
+	reportedServiceTier?: ServiceTier;
 	usage: Usage;
 	/**
 	 * Visible output tokens a history rewrite (shake) has since removed from

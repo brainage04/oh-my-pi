@@ -88,7 +88,7 @@ export type ReplayTarget = Pick<
 	InteractiveModeContext,
 	| "pendingTools"
 	| "viewSession"
-	| "lastAssistantUsage"
+	| "lastAssistantMessage"
 	| "servedModelTracker"
 	| "statusLine"
 	| "updateEditorBorderColor"
@@ -109,7 +109,7 @@ export type ReplayTarget = Pick<
 };
 
 /** What a history replay reads of a session context. */
-export type ReplayContext = Pick<SessionContext, "messages" | "cacheMissExplainedAt" | "nextCacheMissExplained"> & {
+export type ReplayContext = Pick<SessionContext, "messages" | "cacheMissReasonsAt"> & {
 	/**
 	 * The messages are a later part of the session (a branch's tail, a sibling branch below its
 	 * fork): the run they open in may have started above them.
@@ -456,7 +456,7 @@ export class UiHelpers {
 		const runningAsyncJobs = ctx.viewSession.getAsyncJobSnapshot?.()?.running ?? [];
 		// Reseed the cache-invalidation baseline: this rebuild re-derives every
 		// turn's marker from usage, and the last turn becomes the live baseline.
-		ctx.lastAssistantUsage = undefined;
+		ctx.lastAssistantMessage = undefined;
 		// Same for the served-model tracker: replaying history re-flags the first
 		// occurrence of each substitution and carries the memory forward live.
 		ctx.servedModelTracker = new ServedModelTracker();
@@ -593,12 +593,18 @@ export class UiHelpers {
 				});
 				ctx.transcriptBlocks.set(message, assistant.block);
 				const usage = message.usage;
-				const explained = sessionContext.cacheMissExplainedAt?.[i] ?? false;
-				if (cfgDisplayCacheMissMarker.get(ctx.settings) && !explained) {
-					const invalidation = detectCacheInvalidation(ctx.lastAssistantUsage, usage);
+				const reason = sessionContext.cacheMissReasonsAt?.[i];
+				const previous = ctx.lastAssistantMessage;
+				if (cfgDisplayCacheMissMarker.get(ctx.settings)) {
+					const invalidation = detectCacheInvalidation(
+						previous?.usage,
+						usage,
+						previous && message.timestamp - previous.timestamp,
+						reason,
+					);
 					if (invalidation) assistant.cacheInvalidation.set(invalidation);
 				}
-				if (usage.cacheRead + usage.cacheWrite + usage.input > 0) ctx.lastAssistantUsage = usage;
+				if (assistantUsageIsBilled(usage)) ctx.lastAssistantMessage = message;
 				assistant.servedModelMismatch.set(ctx.servedModelTracker.check(message));
 				// Rebuild reconstructs immutable history; seal (not finalize) because
 				// a pending entry otherwise keeps the group active indefinitely.
@@ -911,9 +917,6 @@ export class UiHelpers {
 				if (text) ctx.present(() => recapBlock(text));
 			}
 		}
-		// A compaction (or model/plan-mode switch) after the last assistant turn
-		// rewrote the prompt prefix: the next live turn's miss is expected.
-		if (sessionContext.nextCacheMissExplained) ctx.lastAssistantUsage = undefined;
 
 		// Entries still in `pendingTools` are toolCalls whose result never landed
 		// during the replay — with `keepInFlightToolCalls` exactly the turn's
@@ -965,17 +968,16 @@ export class UiHelpers {
 		if (!ctx.shell.transcript.truncate(cut, { replay: false })) return false;
 		// Reseed the cache-invalidation baseline from the surviving transcript
 		// (mirrors the replay path's billed-usage rule).
-		let baseline: Usage | undefined;
+		let baseline: AssistantMessage | undefined;
 		for (let i = context.messages.length - 1; i >= 0; i--) {
 			const candidate = context.messages[i]!;
 			if (candidate.role !== "assistant") continue;
-			const usage = candidate.usage;
-			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
-				baseline = usage;
+			if (assistantUsageIsBilled(candidate.usage)) {
+				baseline = candidate;
 				break;
 			}
 		}
-		ctx.lastAssistantUsage = baseline;
+		ctx.lastAssistantMessage = baseline;
 		ctx.statusLine.refresh();
 		ctx.updateEditorBorderColor();
 		return true;
@@ -1025,7 +1027,7 @@ export class UiHelpers {
 		// shown transcript keeps drawing until the replacement is ready to swap in.
 		const previousTranscriptBlocks = ctx.transcriptBlocks;
 		const previousPendingTools = ctx.pendingTools;
-		const previousLastAssistantUsage = ctx.lastAssistantUsage;
+		const previousLastAssistantMessage = ctx.lastAssistantMessage;
 		const previousServedModelTracker = ctx.servedModelTracker;
 		const renderOptions = { updateFooter: true };
 		let committed = false;
@@ -1098,7 +1100,7 @@ export class UiHelpers {
 				transcript.abort();
 				ctx.transcriptBlocks = previousTranscriptBlocks;
 				ctx.pendingTools = previousPendingTools;
-				ctx.lastAssistantUsage = previousLastAssistantUsage;
+				ctx.lastAssistantMessage = previousLastAssistantMessage;
 				ctx.servedModelTracker = previousServedModelTracker;
 			}
 			// A superseded replay leaves the gate closed for the newer one still queued.

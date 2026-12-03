@@ -72,6 +72,75 @@ describe("assistant message block error rendering", () => {
 	});
 });
 
+describe("billed attempts without an answer", () => {
+	const usage = {
+		input: 12000,
+		output: 4,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 12004,
+		cost: { input: 0.03, output: 0.000064, cacheRead: 0, cacheWrite: 0, total: 0.030064 },
+	};
+
+	it.each(["stop", "aborted"] as const)("shows a billed %s with blank reasoning and text", stopReason => {
+		const lines = settledLines(
+			message(
+				[
+					{ type: "thinking", thinking: "", thinkingSignature: "provider-signature" },
+					{ type: "text", text: " " },
+				],
+				{ stopReason, usage },
+			),
+		).join("\n");
+		expect(lines).toContain(stopReason === "aborted" ? "Aborted" : "No visible response");
+		expect(lines).toContain("$0.030064");
+	});
+
+	it("keeps a billed user interrupt visible even when its abort label is otherwise suppressed", () => {
+		const lines = settledLines(message([], { stopReason: "aborted", errorMessage: "Aborted by user", usage })).join(
+			"\n",
+		);
+		expect(lines).toContain("Aborted");
+		expect(lines).toContain("$0.030064");
+	});
+
+	it("shows the cost of a billed abort that produced a partial answer", () => {
+		const lines = settledLines(message([ANSWER], { stopReason: "aborted", usage })).join("\n");
+		expect(lines).toContain("Visible answer");
+		expect(lines).toContain("Aborted attempt");
+		expect(lines).toContain("$0.030064");
+	});
+
+	it("does not label a narration answer empty", () => {
+		const lines = settledLines(
+			message([{ type: "thinking", thinking: "Visible narration", narration: true }], { usage }),
+		).join("\n");
+		expect(lines).toContain("Visible narration");
+		expect(lines).not.toContain("No visible response");
+	});
+
+	it("retains an empty attempt billed only as a premium request", () => {
+		const lines = settledLines(message([], { usage: { ...assistantMessage([]).usage, premiumRequests: 1 } })).join(
+			"\n",
+		);
+		expect(lines).toContain("No visible response");
+	});
+
+	it.each([
+		{ content: [{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "file.txt" } }] },
+		{ content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }] },
+	] satisfies { content: AssistantMessage["content"] }[])(
+		"does not call a tool or image response empty",
+		({ content }) => {
+			expect(settledLines(message(content, { usage })).join("\n")).not.toContain("No visible response");
+		},
+	);
+
+	it("does not label an unbilled empty response", () => {
+		expect(settledLines(message([])).join("\n")).not.toContain("No visible response");
+	});
+});
+
 it.each([
 	[true, false],
 	[false, true],

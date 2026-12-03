@@ -19,6 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import { isPromise } from "node:util/types";
+import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
 
 import {
 	type AfterToolCallContext,
@@ -581,6 +582,8 @@ import {
 import { collectSubSessions, type SubSession } from "./sub-sessions";
 import { completionRecord, journalCompletion } from "./model-usage-journal";
 import {
+	PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
+	PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE,
 	type BranchSummaryEntry,
 	isAutomaticForkTrigger,
 	type NewSessionOptions,
@@ -619,7 +622,11 @@ import { customSessionStorage } from "./session-storage";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { lookupSessionTitle } from "./session-index";
 import { buildSessionMetadata } from "./session-metadata";
-import { SessionProviderBoundary, type SessionProviderBoundaryHost } from "./session-provider-boundary";
+import {
+	inheritedProviderPromptCacheKey,
+	SessionProviderBoundary,
+	type SessionProviderBoundaryHost,
+} from "./session-provider-boundary";
 import { SessionStatsTracker, type SessionStatsTrackerHost } from "./session-stats";
 import type { AiuTotals } from "./aiu-billing";
 import { sessionTreeAiu, sumSubagentTreeCost } from "../modes/agent-hub-runtime";
@@ -2870,7 +2877,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				await this.#setModelWithProviderSessionReset(model);
 			},
 			clearActiveRetryFallback: () => this.#recovery.clearActiveRetryFallback(),
-			clearInheritedProviderPromptCacheKey: () => this.#clearInheritedProviderPromptCacheKey(),
+			clearInheritedProviderPromptCacheKey: () => this.#retireInheritedProviderPromptCacheKey(),
 			magicKeywordEnabled: keyword => this.#magicKeywordEnabled(keyword),
 			emit: event => this.#emit(event),
 			emitSessionEvent: event => this.#emitSessionEvent(event),
@@ -3239,7 +3246,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			planModeEnabled: () => this.#planModeState?.enabled === true,
 			model: () => this.model,
 			memoryBackendSession: () => this,
-			clearInheritedProviderPromptCacheKey: () => this.#clearInheritedProviderPromptCacheKey(),
+			clearInheritedProviderPromptCacheKey: () => this.#retireInheritedProviderPromptCacheKey(),
 			clearMemoryPromotionSnapshot: () => this.#memory.clearPromotionSnapshot(),
 			captureMemoryPromotionSnapshot: prompt => this.#memory.capturePromotionSnapshot(prompt),
 			emitNotice: (level, message, source) => this.emitNotice(level, message, source),
@@ -5828,9 +5835,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// providers never report `duration` (gitlab-duo) or stamp `timestamp` at
 		// request start. Persisted with the message and read on rebuild.
 		if (event.type === "message_end" && event.message.role === "assistant") {
+			event.message.sessionMessageId = `${this.instanceKey}:${Snowflake.next()}`;
 			event.message.completedAt = Date.now();
 			this.requests.finish(event.message);
 			this.#tools.bindReplyToCapturedPrompt(event.message);
+			const servingCredentialHash = recordCredentialPin(
+				this.#modelRegistry.authStorage,
+				this.sessionManager,
+				this.sessionId,
+				event.message.provider,
+				event.message.credentialId,
+			);
+			if (event.message.credentialId !== undefined) event.message.servingCredentialHash = servingCredentialHash;
 		}
 		if (event.type === "agent_end") {
 			this.#tools.releaseCapturedPrompt();
@@ -6008,15 +6024,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					},
 					costUsd: assistantMsg.usage.cost.total,
 				});
-				// Persist which account served this turn so a resumed process can
-				// re-pin it and keep the provider's account-scoped prompt cache
-				// warm (broker-mode sticky routing is process-local).
-				recordCredentialPin(
-					this.#modelRegistry.authStorage,
-					this.sessionManager,
-					this.sessionId,
-					assistantMsg.provider,
-				);
 			}
 			if (event.message.role === "toolResult") {
 				const { toolName, toolCallId, isError, content } = event.message;
@@ -7744,17 +7751,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#adoptInheritedProviderPromptCacheKey(): void {
 		this.#clearInheritedProviderPromptCacheKey();
-		const key = this.sessionManager.getHeader()?.providerPromptCacheKey;
+		const key = inheritedProviderPromptCacheKey(this.sessionManager);
 		if (!key || this.agent.promptCacheKey !== undefined) return;
 		this.agent.promptCacheKey = key;
 		this.#inheritedProviderPromptCacheKey = key;
 	}
 
-	#clearInheritedProviderPromptCacheKey(): void {
+	#clearInheritedProviderPromptCacheKey(): boolean {
 		const key = this.#inheritedProviderPromptCacheKey;
 		this.#inheritedProviderPromptCacheKey = undefined;
-		if (key !== undefined && this.agent.promptCacheKey === key) {
-			this.agent.promptCacheKey = undefined;
+		if (key === undefined || this.agent.promptCacheKey !== key) return false;
+		const retention = cfgProvidersCacheRetention.get(this.settings);
+		const cacheOptions = {
+			promptCacheKey: this.getPromptCacheKeyForModel(this.model),
+			sessionId: this.agent.sessionId,
+			cacheRetention: retention === "auto" ? undefined : retention,
+		};
+		const previousIdentity = getOpenAIPromptCacheKey(cacheOptions);
+		this.agent.promptCacheKey = undefined;
+		cacheOptions.promptCacheKey = this.getPromptCacheKeyForModel(this.model);
+		return previousIdentity !== getOpenAIPromptCacheKey(cacheOptions);
+	}
+
+	#retireInheritedProviderPromptCacheKey(): void {
+		const inheritedKey = this.#inheritedProviderPromptCacheKey;
+		const retired = inheritedKey !== undefined && this.agent.promptCacheKey === inheritedKey;
+		const identityChanged = this.#clearInheritedProviderPromptCacheKey();
+		if (retired)
+			this.sessionManager.appendCustomEntry(PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE, {
+				sessionId: this.sessionManager.getSessionId(),
+			});
+		if (identityChanged && this.model?.api === "openai-codex-responses") {
+			this.sessionManager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
 		}
 	}
 
@@ -8799,6 +8827,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		cached.init = { ...init, systemPrompt: base, workPoolYieldItems: items.length > 0 ? [...items] : undefined };
 		this.sessionManager.appendSessionInit(cached.init);
+	}
+
+	recordProviderRequestCacheState(prompt: string[], payload: unknown, model: Model): void {
+		const { thinkingConfigDigest, cacheKeyDigest, effortConfigDigest, anthropicSpeed, openaiTier, systemPrompt } =
+			this.#providerBoundary.requestCacheState(payload, model);
+		this.#tools.recordProviderRequestCacheState(
+			prompt,
+			thinkingConfigDigest,
+			cacheKeyDigest,
+			effortConfigDigest,
+			anthropicSpeed,
+			openaiTier,
+			systemPrompt ?? null,
+		);
 	}
 
 	/** Marks streamed text as committed or buffered for turn-recovery replay decisions. */
@@ -16803,6 +16845,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 						forkTrigger: options.trigger,
 						providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
 							this.sessionManager.getHeader() ?? undefined,
+							this.sessionManager.getEntries(),
 						),
 					});
 					this.#restoreSamplingOverrides();

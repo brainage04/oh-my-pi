@@ -76,20 +76,23 @@ export function MessageDivider(props: DividerProps): JSXNode {
 /** A prompt-cache miss: the provider reprocessed `reprocessedTokens` input tokens. */
 export interface CacheInvalidation {
 	readonly reprocessedTokens: number;
+	readonly reason?: string;
 }
 
 /** The cache-miss marker. */
 export function CacheMissMarker(props: { info: CacheInvalidation }): JSXNode {
 	const tokens = formatNumber(props.info.reprocessedTokens);
+	const reason = props.info.reason;
+	const label = reason ? `cache miss · ${reason} · ${tokens} tokens` : `cache miss · ${tokens} tokens · unknown`;
 	return (
 		<MessageDivider
 			glyph="icon.cacheMiss"
-			label={`cache miss · ${tokens} tokens`}
+			label={label}
 			labelColor="muted"
 			ruleColor="dim"
 			ruleWidth={10}
 			role="omp.marker.cache-miss"
-			native={{ icon: "database", label: `Cache miss · ${tokens} tokens` }}
+			native={{ icon: "database", label }}
 			truncateWhenNarrow={false}
 		/>
 	);

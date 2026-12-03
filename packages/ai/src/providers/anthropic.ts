@@ -2148,6 +2148,7 @@ const streamAnthropicOnce = (
 				// read; only the wire sees the thread shape, with its beta.
 				const threadRequest = threadTurn?.plan(params, sentBetaHeader);
 				const wireParams = threadRequest?.body ?? params;
+				options?.onRequestPayload?.(transport ? transportPayload : wireParams, model);
 				if (threadTurn && rawRequestDump) rawRequestDump.body = wireParams;
 				let requestHeaders = threadRequest ? withBeta(messageThreadsBeta) : perRequestHeaders;
 				// Per-request betas follow body fields; a refused one stays withheld regardless.

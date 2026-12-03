@@ -4248,6 +4248,10 @@ export async function processResponsesStream<TApi extends Api>(
 				(response as { service_tier?: unknown } | undefined)?.service_tier,
 				options?.requestServiceTier,
 			);
+			output.reportedServiceTier =
+				output.serviceTier === undefined
+					? undefined
+					: parseServiceTier((response as { service_tier?: unknown } | undefined)?.service_tier);
 			output.stopReason = mapOpenAIResponsesStopReason(response?.status);
 			const nativeError = getNativeFinishReasonError(
 				(response as { native_finish_reason?: unknown } | undefined)?.native_finish_reason,

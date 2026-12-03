@@ -214,11 +214,32 @@ describe("RewindSelector", () => {
 			content: [],
 			stopReason: "aborted",
 			errorMessage: "Interrupted by user",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
 		} as unknown as AgentMessage;
 		const rewind = mount({ entries: [...makeEntries(), entry("a2", "u2", interrupted)] });
 		// Up from the prompt reaches the reply above it; Down never lands on the empty turn.
 		rewind.press(ENTER, UP, DOWN, DOWN, ENTER);
 		expect(rewind.selected).toEqual(["u2", "u2"]);
+	});
+
+	it("keeps a billed empty interrupted reply selectable", () => {
+		const interrupted = {
+			...assistantWithBashCall("unused"),
+			content: [],
+			stopReason: "aborted",
+			errorMessage: "Interrupted by user",
+		} as unknown as AgentMessage;
+		const rewind = mount({ entries: [...makeEntries(), entry("a2", "u2", interrupted)] });
+		expect(rewind.screen()).toContain("Aborted attempt");
+		rewind.press(ENTER, UP, DOWN, ENTER);
+		expect(rewind.selected).toEqual(["a2", "a2"]);
 	});
 
 	it("outlines exactly the selected block with dotted verticals", () => {

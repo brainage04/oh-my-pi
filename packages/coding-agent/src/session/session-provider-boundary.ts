@@ -3,6 +3,7 @@
 import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { CompactionPreparation } from "@oh-my-pi/pi-agent-core/compaction";
 import type { AssistantMessage, ImageContent, Message, Model, SimpleStreamOptions, TextContent } from "@oh-my-pi/pi-ai";
+import { serviceTierFamily } from "@oh-my-pi/pi-ai";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import type { Settings } from "../config/settings";
@@ -21,6 +22,7 @@ import {
 	type TranscriptSessionContextOptions,
 } from "./session-context";
 import type { SessionManager } from "./session-manager";
+import { providerPromptCacheKeyRetired } from "./session-entries";
 
 import {
 	cfgModelLoopGuardCheckAssistantContent,
@@ -30,6 +32,14 @@ import {
 	cfgProvidersOpenrouterVariant,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
+
+const CACHE_STATE_HASH_RADIX = 16;
+
+export function inheritedProviderPromptCacheKey(sessionManager: SessionManager): string | undefined {
+	const key = sessionManager.getHeader()?.providerPromptCacheKey;
+	if (key === undefined) return undefined;
+	return providerPromptCacheKeyRetired(sessionManager.getEntries(), sessionManager.getSessionId()) ? undefined : key;
+}
 
 type NormalizableContentBlock = AssistantMessage["content"][number] | TextContent | ImageContent;
 
@@ -53,12 +63,106 @@ export interface SessionProviderBoundaryHost {
 	runToolCallIds(): ReadonlySet<string>;
 }
 
+function requestPromptText(content: unknown, blockType: "text" | "input_text"): string[] | undefined {
+	if (typeof content === "string") return [content];
+	if (!Array.isArray(content)) return undefined;
+	const text: string[] = [];
+	for (const block of content) {
+		if (!isRecord(block) || block.type !== blockType || typeof block.text !== "string") return undefined;
+		text.push(block.text);
+	}
+	return text;
+}
+
 /** Owns the transformations at the session/provider boundary. */
 export class SessionProviderBoundary {
 	readonly #host: SessionProviderBoundaryHost;
 
 	constructor(host: SessionProviderBoundaryHost) {
 		this.#host = host;
+	}
+
+	requestCacheState(
+		payload: unknown,
+		model: Model,
+	): {
+		systemPrompt?: string[];
+		openaiTier?: string | null;
+		thinkingConfigDigest?: string | null;
+		effortConfigDigest?: string | null;
+		cacheKeyDigest?: string;
+		anthropicSpeed?: "fast" | "standard";
+	} {
+		if (!isRecord(payload)) return {};
+		let config: unknown;
+		let effortConfigDigest: string | null | undefined;
+		let systemPrompt: string[] | undefined;
+		if (model.api === "anthropic-messages" && !(model as Model<"anthropic-messages">).compat.bedrockMessagesApi) {
+			if (payload.system !== undefined) systemPrompt = requestPromptText(payload.system, "text");
+			else if (!isRecord(payload.thread) || payload.thread.type !== "continue") systemPrompt = [];
+		} else if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
+			if (
+				!payload.previous_response_id &&
+				(payload.instructions === undefined || typeof payload.instructions === "string") &&
+				(payload.input === undefined || typeof payload.input === "string" || Array.isArray(payload.input))
+			) {
+				systemPrompt = payload.instructions === undefined ? [] : [payload.instructions as string];
+				if (Array.isArray(payload.input)) {
+					for (const item of payload.input) {
+						if (!isRecord(item) || (item.role !== "developer" && item.role !== "system")) break;
+						const text = requestPromptText(item.content, "input_text");
+						if (text === undefined) {
+							systemPrompt = undefined;
+							break;
+						}
+						systemPrompt.push(...text);
+					}
+				}
+			}
+		}
+		const openaiTier =
+			serviceTierFamily(model) !== "openai"
+				? null
+				: typeof payload.service_tier === "string"
+					? payload.service_tier
+					: payload.service_tier === undefined
+						? "auto"
+						: undefined;
+		switch (model.api) {
+			case "anthropic-messages":
+				if ((model as Model<"anthropic-messages">).compat.bedrockMessagesApi) return {};
+				config = [
+					isRecord(payload.thinking) ? (payload.thinking.type ?? null) : null,
+					isRecord(payload.thinking) ? (payload.thinking.budget_tokens ?? null) : null,
+				];
+				effortConfigDigest =
+					isRecord(payload.output_config) && payload.output_config.effort !== undefined
+						? Bun.hash.wyhash(JSON.stringify(payload.output_config.effort)).toString(CACHE_STATE_HASH_RADIX)
+						: null;
+				break;
+			case "openai-responses":
+			case "openai-codex-responses":
+				return {
+					systemPrompt,
+					openaiTier,
+					thinkingConfigDigest:
+						isRecord(payload.reasoning) && payload.reasoning.effort !== undefined
+							? Bun.hash.wyhash(JSON.stringify(payload.reasoning.effort)).toString(CACHE_STATE_HASH_RADIX)
+							: null,
+					cacheKeyDigest: Bun.hash
+						.wyhash(JSON.stringify(payload.prompt_cache_key ?? null))
+						.toString(CACHE_STATE_HASH_RADIX),
+				};
+			default:
+				return {};
+		}
+		return {
+			thinkingConfigDigest: Bun.hash.wyhash(JSON.stringify(config)).toString(CACHE_STATE_HASH_RADIX),
+			systemPrompt,
+			openaiTier,
+			effortConfigDigest,
+			anthropicSpeed: payload.speed === "fast" ? "fast" : "standard",
+		};
 	}
 
 	/**

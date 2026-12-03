@@ -3,13 +3,21 @@ import { type } from "@oh-my-pi/omptype";
 import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgTerminalShowImages, type ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import {
+	cfgDisplayCacheMissMarker,
+	cfgTerminalShowImages,
+	type ToolActivityMode,
+} from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import { isSettled } from "@oh-my-pi/pi-tui";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, thinkingTracker, useEventControllerEnv } from "./helpers/t-coding-agen-1";
 import { blockText, transcriptText } from "./helpers/transcript-text";
+
+const MINUTE_MS = 60 * 1000;
+const FIVE_HOURS_MS = 5 * 60 * MINUTE_MS;
+const TWO_MINUTES_MS = 2 * MINUTE_MS;
 
 function toolCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
 	return { type: "toolCall", id, name, arguments: args };
@@ -38,7 +46,7 @@ function createFixture(
 	const ctx = createInteractiveModeContext(
 		Object.assign(thinkingTracker(), {
 			session: { getToolByName: toolByName },
-			lastAssistantUsage: assistant().usage,
+			lastAssistantMessage: assistant(),
 		}),
 	);
 	ctx.toolActivity = toolActivity;
@@ -83,6 +91,43 @@ function createFixture(
 
 describe("EventController mixed assistant text/tool rendering", () => {
 	useEventControllerEnv();
+
+	it.each([
+		{ gapMs: FIVE_HOURS_MS, showsMarker: true },
+		{ gapMs: TWO_MINUTES_MS, showsMarker: false },
+	])(
+		"renders the Codex cache divider consistently live and on replay after $gapMs ms",
+		async ({ gapMs, showsMarker }) => {
+			const { controller, ctx } = createFixture();
+			cfgDisplayCacheMissMarker.set(ctx.settings, true);
+			const previous = assistant("Previous reply", {
+				provider: "openai-codex",
+				model: "gpt-6.1-sol",
+				usage: { ...assistant().usage, input: 108, output: 83, cacheRead: 125_056, totalTokens: 125_247 },
+			});
+			const current = assistant("Reply after idle", {
+				provider: "openai-codex",
+				model: "gpt-6.1-sol",
+				timestamp: previous.timestamp + gapMs,
+				usage: { ...assistant().usage, input: 127_378, output: 131, totalTokens: 127_509 },
+			});
+			for (const message of [previous, current]) {
+				await emit(controller, "message_start", { message });
+				await emit(controller, "message_end", { message });
+			}
+			const width = 120;
+			expect(transcriptText(ctx.shell, width).includes("cache miss")).toBe(showsMarker);
+
+			const rebuilt = createInteractiveModeContext();
+			new UiHelpers(rebuilt).renderSessionContext({
+				messages: [previous, current],
+				models: {},
+				injectedTtsrRules: [],
+				mode: "none",
+			});
+			expect(transcriptText(rebuilt.shell, width).includes("cache miss")).toBe(showsMarker);
+		},
+	);
 
 	it("finalizes and removes an orphaned streaming component on the next message_start", async () => {
 		// A stream that died between message_start and message_end left its component live; one unfinalized

@@ -3,5 +3,6 @@ import { type TranscriptEntryLike as TranscriptEntry } from "../../../session/tr
 /** One alternate branch at a divergence: its root and message path root → most-recent leaf. */
 export interface BranchVariantPath {
 	rootId: string;
+	leafId?: string;
 	entries: TranscriptEntry[];
 }

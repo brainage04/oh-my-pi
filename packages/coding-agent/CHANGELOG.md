@@ -11,6 +11,8 @@
 - Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
 - Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
 - Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
+- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
+- HTML exports embed the viewer generated with this fork.
 
 ## [19.4.10] - 2026-12-09
 
