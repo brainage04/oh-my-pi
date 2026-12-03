@@ -6,6 +6,7 @@ import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-response
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { captureRequest } from "../../ai/test/helpers/tai4";
 import { sse, textEvents } from "../../ai/test/fixtures/openai-responses-server";
 import { formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
@@ -149,7 +150,9 @@ it("records the effective hook prompt before requests and ignores hidden base ch
 	expect(effectivePrompts).toEqual([["stable hook prompt"], ["stable hook prompt"]]);
 	expect(receiptsAtRequest).toHaveLength(2);
 	expect(receiptsAtRequest[0]).toMatchObject({ systemPromptDigest: expect.any(String), hookOverride: true });
-	expect(receiptsAtRequest[1]).toEqual(receiptsAtRequest[0]);
+	const firstReceipt = receiptsAtRequest[0];
+	if (!firstReceipt || typeof firstReceipt !== "object") throw new Error("missing first request receipt");
+	expect(receiptsAtRequest[1]).toEqual({ ...firstReceipt, systemPromptDigest: null });
 	expect(created.session.sessionManager.buildSessionContext({ transcript: true }).cacheMissReasonsAt?.at(-1)).toBe(
 		firstReason,
 	);
@@ -229,7 +232,7 @@ it.each([true, false])("records standard Responses effort with configuration upd
 	const providerSessionState = new Map<string, ProviderSessionState>();
 	const bodies: Record<string, unknown>[] = [];
 	const digests: unknown[] = [];
-	for (const reasoning of ["low", "high"] as const) {
+	for (const reasoning of [Effort.Low, Effort.High]) {
 		bodies.push(
 			await captureRequest(
 				model,
@@ -269,6 +272,7 @@ it.each([true, false])("records standard Responses effort with configuration upd
 });
 
 it("publishes serving account boundaries before live and persisted assistants despite another sticky account", async () => {
+	h.auth.keys.removeRuntime(MODEL.provider);
 	await h.auth.credentials.set(
 		MODEL.provider,
 		["a", "b"].map(account => ({
@@ -376,4 +380,77 @@ it("includes additional Codex developer blocks and marks chained prompt evidence
 	});
 	expect(first).not.toBe(second);
 	expect(record({ previous_response_id: "previous", input: [{ role: "user", content: "next" }] })).toBeNull();
+});
+
+it.each([
+	["base prompt changes without a hook", ["first", "second"], false, "Base system prompt changed"],
+	["tail developer notice stays outside the base prompt", ["stable", "stable"], true, undefined],
+] as const)("%s", async (_label, prompts, appendNotice, expectedReason) => {
+	const model = getBundledModel("openai", "gpt-6.1-sol")!;
+	const { session } = h.create({ model, systemPrompt: [prompts[0]] });
+	for (let index = 0; index < prompts.length; index++) {
+		const prompt = [prompts[index]];
+		await captureRequest(
+			model,
+			{
+				systemPrompt: prompt,
+				messages: [{ role: "user", content: "hello", timestamp: 1 }],
+			},
+			{
+				sessionId: session.agent.sessionId,
+				...(appendNotice && index > 0
+					? {
+							onPayload: (payload: unknown) => {
+								if (
+									!payload ||
+									typeof payload !== "object" ||
+									!("input" in payload) ||
+									!Array.isArray(payload.input)
+								) {
+									throw new Error("expected Responses input");
+								}
+								return { ...payload, input: [...payload.input, { role: "developer", content: "tail notice" }] };
+							},
+						}
+					: {}),
+				onRequestPayload: payload => session.recordProviderRequestCacheState(prompt, payload, model),
+			},
+		);
+		session.sessionManager.appendMessage(
+			assistantMessage(model, [{ type: "text", text: "answer" }], {
+				usage: { ...ZERO_USAGE, input: 1, output: 1, totalTokens: 2 },
+			}),
+		);
+	}
+	const context = session.sessionManager.buildSessionContext({ transcript: true });
+	expect(context.cacheMissReasonsAt?.at(-1)).toBe(expectedReason);
+});
+
+it("ignores Anthropic cache_control metadata and rejects unsupported system content as unknown", () => {
+	const model = getTestModel("anthropic", candidate => candidate.api === "anthropic-messages");
+	const { session } = h.create({ model, systemPrompt: ["stable"] });
+	for (const cacheControl of [undefined, { type: "ephemeral", ttl: "1h" }]) {
+		session.recordProviderRequestCacheState(
+			["stable"],
+			{
+				system: [{ type: "text", text: "stable", ...(cacheControl && { cache_control: cacheControl }) }],
+			},
+			model,
+		);
+		session.sessionManager.appendMessage(
+			assistantMessage(model, [{ type: "text", text: "answer" }], {
+				usage: { ...ZERO_USAGE, input: 1, output: 1, totalTokens: 2 },
+			}),
+		);
+	}
+	const context = session.sessionManager.buildSessionContext({ transcript: true });
+	expect(context.cacheMissReasonsAt?.at(-1)).toBeUndefined();
+	expect(
+		session.sessionManager.getBranch().filter(entry => entry.type === "custom" && entry.customType === REQUEST_STATE),
+	).toHaveLength(1);
+	session.recordProviderRequestCacheState(["stable"], { system: [{ type: "image", source: {} }] }, model);
+	const receipt = session.sessionManager
+		.getBranch()
+		.findLast(entry => entry.type === "custom" && entry.customType === REQUEST_STATE);
+	expect(receipt?.type === "custom" && receipt.data).toMatchObject({ systemPromptDigest: null });
 });
