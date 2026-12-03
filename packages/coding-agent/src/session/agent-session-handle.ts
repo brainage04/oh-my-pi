@@ -204,6 +204,7 @@ export interface AgentViewSessionManager extends AgentSessionManagerHandle {
 	getBranch(fromId?: string): SessionEntry[];
 	/** Id of the current leaf entry. */
 	getLeafId(): string | null;
+	getCacheMissReason(message: AgentMessage): string | undefined;
 	/** How many times the active branch's context was compacted. */
 	getCompactionCount(): number;
 	/** Prompt-cache token counters for this session's own assistant turns since the latest compaction or reset. */

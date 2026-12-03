@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
 import { flattenLine, normalizeLineEndings, shortenHomeIn } from "@oh-my-pi/pi-tui/text/sanitize";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { LIVE_MODEL } from "../../live/protocol";
@@ -33,6 +34,22 @@ export function spokenAssistantMessage(text: string, timestamp: number): Assista
 	};
 }
 
+type AssistantAttemptStatus = "empty" | "aborted" | null;
+type AssistantDisplayMessage = AssistantAgentMessage & { attemptStatus?: AssistantAttemptStatus };
+
+export function assistantAttemptStatus(message: AssistantDisplayMessage): AssistantAttemptStatus {
+	if (message.attemptStatus !== undefined) return message.attemptStatus;
+	if (message.stopReason === "aborted") return "aborted";
+	return presentNarrationAsAnswer(message).content.some(
+		block =>
+			(block.type === "text" && canonicalizeMessage(block.text) !== "") ||
+			block.type === "toolCall" ||
+			block.type === "image",
+	)
+		? null
+		: "empty";
+}
+
 /**
  * Whether an assistant turn has visible text, thinking, or image content — i.e.
  * content that closes the current read-tool run.
@@ -54,23 +71,27 @@ export function assistantHasVisibleContent(message: AssistantAgentMessage): bool
  * block buries post-tool text above tool results in the transcript.
  */
 export function splitAssistantMessageToolTimeline(message: AssistantAgentMessage): {
-	beforeTools: AssistantAgentMessage;
-	afterToolCalls: ReadonlyMap<string, AssistantAgentMessage>;
+	beforeTools: AssistantDisplayMessage;
+	afterToolCalls: ReadonlyMap<string, AssistantDisplayMessage>;
 	/** Index in `message.content` of each after-tool segment's first block, by tool-call id. */
 	contentOffsets: ReadonlyMap<string, number>;
 	hasToolCalls: boolean;
 	lastToolCallId?: string;
 } {
 	const beforeTools: AssistantAgentMessage["content"] = [];
-	const afterToolCalls = new Map<string, AssistantAgentMessage>();
+	const afterToolCalls = new Map<string, AssistantDisplayMessage>();
 	const contentOffsets = new Map<string, number>();
 	let pendingAfterTool: AssistantAgentMessage["content"] = [];
 	let lastToolCallId: string | undefined;
 	let sawToolCall = false;
 
-	const displaySegment = (content: AssistantAgentMessage["content"]): AssistantAgentMessage => ({
+	const displaySegment = (
+		content: AssistantAgentMessage["content"],
+		attemptStatus: AssistantAttemptStatus = null,
+	): AssistantDisplayMessage => ({
 		...message,
 		content,
+		attemptStatus,
 		stopReason: "stop",
 		errorMessage: undefined,
 		retryRecovery: undefined,
@@ -104,7 +125,7 @@ export function splitAssistantMessageToolTimeline(message: AssistantAgentMessage
 	}
 
 	return {
-		beforeTools: displaySegment(beforeTools),
+		beforeTools: displaySegment(beforeTools, assistantAttemptStatus(message)),
 		afterToolCalls,
 		contentOffsets,
 		hasToolCalls: true,

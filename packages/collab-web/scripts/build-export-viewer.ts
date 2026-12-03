@@ -18,6 +18,7 @@ export interface ExportViewerMetadata {
 	file: string;
 	integrity: string;
 	size: number;
+	source: string;
 }
 
 /** Build output location. */
@@ -29,7 +30,7 @@ export interface ExportViewerBuildOptions {
 	outDir?: string;
 }
 
-/** Generate one exact-byte-hashed viewer asset and its small runtime manifest. */
+/** Generate one exact-byte-hashed viewer asset and its runtime manifest. */
 export async function buildExportViewer(options: ExportViewerBuildOptions = {}): Promise<ExportViewerMetadata> {
 	const outDir = options.outDir ?? path.join(agentDir, "export-assets");
 	const metadataPath = path.join(options.outDir ?? htmlDir, "viewer.generated.json");
@@ -107,6 +108,7 @@ export async function buildExportViewer(options: ExportViewerBuildOptions = {}):
 		file: `export-viewer-${digest}.js`,
 		integrity: `sha256-${Buffer.from(digest, "hex").toBase64()}`,
 		size: bytes.length,
+		source,
 	};
 
 	await fs.mkdir(outDir, { recursive: true });

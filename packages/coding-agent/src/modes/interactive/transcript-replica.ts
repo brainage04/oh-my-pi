@@ -11,13 +11,10 @@
  */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { type Signal, signal } from "@oh-my-pi/pi-tui";
+import { buildSessionContext } from "../../session/session-context";
 import { getAssistantMessageLinkTargets } from "../../session/transcript/link-targets";
 import { ServedModelTracker } from "../../session/transcript/served-model-marker";
-import {
-	isUserTurnEntry,
-	type TranscriptEntryLike,
-	transcriptEntryMessage,
-} from "../../session/transcript/transcript-entry";
+import { isUserTurnEntry, type TranscriptEntryLike } from "../../session/transcript/transcript-entry";
 import { type Shell, showsAnything, Transcript, type TranscriptBlock, ViewList } from "../../ui/shell";
 import type { ReplayContext, ReplayTarget } from "../utils/ui-helpers";
 import type { MessageFaceEnv } from "./messages";
@@ -68,7 +65,7 @@ export class TranscriptReplica {
 	readonly #transcript = new Transcript();
 
 	/** `clipped`: the entries are a later part of the session, so the run they open in may have started above them. */
-	constructor(host: ReplicaHost, entries: readonly TranscriptEntryLike[], clipped: boolean) {
+	constructor(host: ReplicaHost, entries: readonly TranscriptEntryLike[], clipped: boolean, contextLeafId?: string) {
 		const mode = host.mode;
 		const transcript = this.#transcript;
 		const presenter = new TranscriptPresenter({
@@ -96,7 +93,7 @@ export class TranscriptReplica {
 			get viewSession() {
 				return mode.viewSession;
 			},
-			lastAssistantUsage: undefined,
+			lastAssistantMessage: undefined,
 			servedModelTracker: new ServedModelTracker(),
 			statusLine: mode.statusLine,
 			updateEditorBorderColor: () => mode.updateEditorBorderColor(),
@@ -124,12 +121,32 @@ export class TranscriptReplica {
 			presentExecRun: (run, options) => drawn(presenter.presentExecRun(run, options)),
 		};
 
-		const replayed: { readonly entry: TranscriptEntryLike; readonly message: AgentMessage }[] = [];
-		for (const entry of entries) {
-			const message = transcriptEntryMessage(entry);
-			if (message) replayed.push({ entry, message });
+		const leafId = contextLeafId ?? entries.at(-1)?.id;
+		const allEntries = mode.viewSession.sessionManager.getEntries();
+		const context = buildSessionContext(allEntries, leafId, undefined, { transcript: true });
+		const selected = new Map(entries.map(entry => [entry.id, entry]));
+		const branchIds = new Set(mode.viewSession.sessionManager.getBranch(leafId).map(entry => entry.id));
+		const originalMessages = new Map(
+			allEntries.filter(entry => entry.type === "message").map(entry => [entry.id, entry]),
+		);
+		const ids = context.transcriptEntryIds ?? [];
+		const start = ids.findIndex(id => id !== undefined && selected.has(id));
+		let end = ids.length;
+		if (contextLeafId === undefined) {
+			while (end > start && !selected.has(ids[end - 1] ?? "")) end--;
 		}
-		const steps = host.replaySteps(target, { messages: replayed.map(item => item.message), clipped });
+		const replayed: { readonly entry: TranscriptEntryLike; readonly message: AgentMessage }[] = [];
+		for (let index = Math.max(start, 0); index < end; index++) {
+			const id = ids[index];
+			if (id === undefined) continue;
+			const entry = selected.get(id) ?? (!branchIds.has(id) ? originalMessages.get(id) : undefined);
+			if (entry) replayed.push({ entry, message: context.messages[index] });
+		}
+		const steps = host.replaySteps(target, {
+			messages: replayed.map(item => item.message),
+			cacheMissReasonsAt: replayed.map(item => context.cacheMissReasonsByEntryId?.get(item.entry.id)),
+			clipped,
+		});
 		const turns: MutableTurn[] = [];
 		const seen = new Set<TranscriptBlock>();
 		for (const { entry, message } of replayed) {

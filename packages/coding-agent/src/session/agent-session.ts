@@ -19,6 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import { isPromise } from "node:util/types";
+import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
 
 import {
 	type AfterToolCallContext,
@@ -614,6 +615,8 @@ import {
 import { collectSubSessions, type SubSession } from "./sub-sessions";
 import { completionRecord, journalCompletion } from "./model-usage-journal";
 import {
+	PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
+	PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE,
 	type BranchSummaryEntry,
 	COMMITTED_HEAD_CUSTOM_TYPE,
 	isAutomaticForkTrigger,
@@ -654,7 +657,11 @@ import { customSessionStorage } from "./session-storage";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { lookupSessionTitle } from "./session-index";
 import { buildSessionMetadata } from "./session-metadata";
-import { SessionProviderBoundary, type SessionProviderBoundaryHost } from "./session-provider-boundary";
+import {
+	inheritedProviderPromptCacheKey,
+	SessionProviderBoundary,
+	type SessionProviderBoundaryHost,
+} from "./session-provider-boundary";
 import { SessionStatsTracker, type SessionStatsTrackerHost } from "./session-stats";
 import type { AiuTotals } from "./aiu-billing";
 import { sessionTreeAiu, sumSubagentTreeCost } from "../modes/agent-hub-runtime";
@@ -6148,11 +6155,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// providers never report `duration` (gitlab-duo) or stamp `timestamp` at
 		// request start. Persisted with the message and read on rebuild.
 		if (event.type === "message_end" && event.message.role === "assistant") {
+			event.message.sessionMessageId = `${this.instanceKey}:${Snowflake.next()}`;
 			event.message.completedAt = Date.now();
 			this.requests.finish(event.message);
 			// The reply (or its error) settled: the branch's observation of it decides warmth from here.
 			this.#replyPendingFor = undefined;
 			this.#replySettled = true;
+			const servingCredentialHash = recordCredentialPin(
+				this.#modelRegistry.authStorage,
+				this.sessionManager,
+				this.sessionId,
+				event.message.provider,
+				event.message.credentialId,
+			);
+			if (event.message.credentialId !== undefined) event.message.servingCredentialHash = servingCredentialHash;
 		}
 		if (event.type === "agent_end") {
 			this.requests.release();
@@ -6336,15 +6352,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					},
 					costUsd: assistantMsg.usage.cost.total,
 				});
-				// Persist which account served this turn so a resumed process can
-				// re-pin it and keep the provider's account-scoped prompt cache
-				// warm (broker-mode sticky routing is process-local).
-				recordCredentialPin(
-					this.#modelRegistry.authStorage,
-					this.sessionManager,
-					this.sessionId,
-					assistantMsg.provider,
-				);
 			}
 			if (event.message.role === "toolResult") {
 				const { toolName, toolCallId, isError, content } = event.message;
@@ -8388,7 +8395,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#adoptInheritedProviderPromptCacheKey(): void {
 		this.#releaseInheritedProviderPromptCacheKey();
-		const key = this.sessionManager.getHeader()?.providerPromptCacheKey;
+		const key = inheritedProviderPromptCacheKey(this.sessionManager);
 		if (!key || this.agent.promptCacheKey !== undefined) return;
 		this.agent.promptCacheKey = key;
 		this.#inheritedProviderPromptCacheKey = key;
@@ -8413,8 +8420,28 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * route this session back to a prefix it no longer shares, and live advisors follow the primary.
 	 */
 	#clearInheritedProviderPromptCacheKey(): void {
+		const inheritedKey = this.#inheritedProviderPromptCacheKey;
+		if (inheritedKey === undefined || this.agent.promptCacheKey !== inheritedKey) {
+			this.#releaseInheritedProviderPromptCacheKey();
+			return;
+		}
+		const retention = cfgProvidersCacheRetention.get(this.settings);
+		const cacheOptions = {
+			promptCacheKey: this.getPromptCacheKeyForModel(this.model),
+			sessionId: this.agent.sessionId,
+			cacheRetention: retention === "auto" ? undefined : retention,
+		};
+		const previousIdentity = getOpenAIPromptCacheKey(cacheOptions);
 		const key = this.#releaseInheritedProviderPromptCacheKey();
 		if (key === undefined) return;
+		cacheOptions.promptCacheKey = this.getPromptCacheKeyForModel(this.model);
+		const identityChanged = previousIdentity !== getOpenAIPromptCacheKey(cacheOptions);
+		this.sessionManager.appendCustomEntry(PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE, {
+			sessionId: this.sessionManager.getSessionId(),
+		});
+		if (identityChanged && this.model?.api === "openai-codex-responses") {
+			this.sessionManager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
+		}
 		this.#advisors?.refreshProviderIdentity();
 		void this.sessionManager.dropProviderPromptCacheKey(key).catch(error => {
 			logger.warn("Failed to drop the inherited prompt-cache key from the session header", {
@@ -8952,6 +8979,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#prunedTerminalFailure = undefined;
 		this.rawSseDebugBuffer.clear();
 		this.requests.dispose();
+		this.#tools.clearRequestCacheStateScan();
 		this.sessionManager.releaseRetainedEntries();
 		// Native snapshots (up to 64 MiB per store) behind a small JS wrapper that
 		// never pressures a collection into freeing them; nothing reads them after dispose.
@@ -9472,6 +9500,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			workPoolYieldItems: items.length > 0 || init.workPoolYieldItems ? [...items] : undefined,
 		};
 		this.sessionManager.appendSessionInit(cached.init);
+	}
+
+	recordProviderRequestCacheState(prompt: string[], payload: unknown, model: Model): void {
+		const { thinkingConfigDigest, cacheKeyDigest, effortConfigDigest, anthropicSpeed, openaiTier, systemPrompt } =
+			this.#providerBoundary.requestCacheState(payload, model);
+		this.#tools.recordProviderRequestCacheState(
+			prompt,
+			thinkingConfigDigest,
+			cacheKeyDigest,
+			effortConfigDigest,
+			anthropicSpeed,
+			openaiTier,
+			systemPrompt ?? null,
+		);
 	}
 
 	/** Marks streamed text as committed or buffered for turn-recovery replay decisions. */
@@ -17982,6 +18024,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 						forkTrigger: options.trigger,
 						providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
 							this.sessionManager.getHeader() ?? undefined,
+							this.sessionManager.getEntries(),
 						),
 					});
 					this.#restoreSamplingOverrides();
