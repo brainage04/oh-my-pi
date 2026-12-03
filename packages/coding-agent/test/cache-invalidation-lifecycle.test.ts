@@ -47,6 +47,28 @@ function fixture(manager = SessionManager.inMemory()) {
 	return { ctx, manager, helpers: new UiHelpers(ctx), controller: new EventController(ctx) };
 }
 
+function expectRecordedReset(
+	record: (manager: SessionManager, previousId: string) => void,
+	initialMode = "none",
+): void {
+	const { ctx, manager, helpers } = fixture();
+	manager.appendModeChange(initialMode);
+	const previousId = manager.appendMessage(turn("Warm reply", true, 1));
+	record(manager, previousId);
+	const firstCold = turn("Reply after recorded reset", false, FIVE_HOURS_MS + 1);
+	manager.appendMessage(firstCold);
+	helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+	expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
+	expect(replicaText(ctx, manager)).not.toContain(CACHE_MISS_LABEL);
+
+	manager.appendMessage(turn("Cache warmed again", true, firstCold.timestamp + 1));
+	manager.appendMessage(turn("Reply after another idle gap", false, firstCold.timestamp + FIVE_HOURS_MS + 1));
+	ctx.shell.transcript.clear();
+	helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+	expect(transcriptText(ctx.shell, RENDER_WIDTH).split(CACHE_MISS_LABEL).length - 1).toBe(1);
+	expect(replicaText(ctx, manager).split(CACHE_MISS_LABEL).length - 1).toBe(1);
+}
+
 function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafId?: string): string {
 	const helpers = new UiHelpers(ctx);
 	const replica = new TranscriptReplica(
@@ -105,6 +127,25 @@ async function finish(controller: EventController, message: AssistantMessage): P
 
 describe("cache miss lifecycle suppression", () => {
 	useEventControllerEnv();
+
+	it.each([
+		{ from: "none", to: "vibe" },
+		{ from: "vibe", to: "none" },
+		{ from: "none", to: "goal" },
+		{ from: "goal", to: "goal_paused" },
+		{ from: "goal_paused", to: "goal" },
+		{ from: "goal", to: "none" },
+	])("explains the $from to $to tool-prefix transition, then detects a later genuine miss", ({ from, to }) => {
+		expectRecordedReset(manager => manager.appendModeChange(to), from);
+	});
+
+	it("explains a durable context reset, then detects a later genuine miss", () => {
+		expectRecordedReset(manager => manager.appendResetBoundary());
+	});
+
+	it("explains a recorded branch rewrite, then detects a later genuine miss", () => {
+		expectRecordedReset((manager, previousId) => manager.branchWithSummary(previousId, "Rewind summary"));
+	});
 
 	it.each([
 		{ provider: "openai-codex", model: "another-model" },
