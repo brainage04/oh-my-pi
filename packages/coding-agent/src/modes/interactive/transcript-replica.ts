@@ -96,7 +96,7 @@ export class TranscriptReplica {
 			get viewSession() {
 				return mode.viewSession;
 			},
-			lastAssistantUsage: undefined,
+			lastAssistantMessage: undefined,
 			servedModelTracker: new ServedModelTracker(),
 			statusLine: mode.statusLine,
 			updateEditorBorderColor: () => mode.updateEditorBorderColor(),

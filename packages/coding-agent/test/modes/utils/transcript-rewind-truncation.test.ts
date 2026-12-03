@@ -77,6 +77,7 @@ describe("UiHelpers.truncateTranscriptFromMessage", () => {
 		const blocks = ctx.shell.transcript.blocks();
 		expect(blocks).toHaveLength(2);
 		expect(blocks).toContain(ctx.transcriptBlocks.get(messages.assistant1)!);
-		expect(ctx.lastAssistantUsage?.input).toBe(42);
+		expect(ctx.lastAssistantMessage?.usage.input).toBe(42);
+		expect(ctx.lastAssistantMessage?.timestamp).toBe(messages.assistant1.timestamp);
 	});
 });
