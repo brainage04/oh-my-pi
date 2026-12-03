@@ -918,6 +918,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	streaming: AssistantView | undefined = undefined;
 	streamingMessage: AssistantMessage | undefined = undefined;
 	lastAssistantMessage: AssistantMessage | undefined = undefined;
+	lastAssistantCacheResetId: string | undefined = undefined;
 	servedModelTracker = new ServedModelTracker();
 	get working(): WorkingKind | undefined {
 		return this.#working.kind;
@@ -4498,8 +4499,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		this.planModePlanFilePath = planFilePath;
 		this.planModeEnabled = true;
-		// The system prompt changes: suppress the predictable cache-miss marker on the next turn.
-		this.lastAssistantMessage = undefined;
 
 		// Plan mode state lands before the tool partition (it decides how `propose` is presented).
 		const previousPlanModeState = this.session.getPlanModeState();
@@ -4637,8 +4636,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.session.setPlanProposalHandler?.(null);
 		this.planModeEnabled = false;
-		// The system prompt changes: suppress the predictable cache-miss marker on the next turn.
-		this.lastAssistantMessage = undefined;
 		this.planModePlanFilePath = undefined;
 		this.#planModePreviousToolPresentation = undefined;
 		if (!approval) this.#planModeHasEntered = false;
@@ -4687,7 +4684,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 			throw error;
 		}
-		this.lastAssistantMessage = undefined;
 		this.goalModePaused = false;
 		this.session.setGoalModeState(state);
 		this.goalModeEnabled = true;
@@ -4714,7 +4710,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		using _hold = this.#holdModeChanges();
 		// Not gated on goalModeEnabled: a pause's goal_updated clears that flag before this runs.
 		await this.#removeGoalToolPreservingRoster();
-		this.lastAssistantMessage = undefined;
 		const currentState = this.session.getGoalModeState();
 		if (options?.reason === "completed") {
 			this.session.setGoalModeState(undefined);
@@ -5465,8 +5460,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#vibeModePreviousTools = previousTools;
 			this.#vibeModeOwnerScope = ownerScope;
 			this.vibeModeEnabled = true;
-			// The injected context changes: suppress the predictable cache-miss marker on the next turn.
-			this.lastAssistantMessage = undefined;
 			this.session.setVibeModeState({ enabled: true });
 			if (this.session.isStreaming) await this.session.sendVibeModeContext({ deliverAs: "steer" });
 			this.#updateVibeModeStatus();
@@ -5496,7 +5489,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.vibeModeEnabled = false;
 		this.#vibeModePreviousTools = undefined;
 		this.#vibeModeOwnerScope = undefined;
-		this.lastAssistantMessage = undefined;
 		this.#updateVibeModeStatus();
 		this.showStatus(
 			killed > 0

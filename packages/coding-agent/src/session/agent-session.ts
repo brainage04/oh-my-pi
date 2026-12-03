@@ -19,6 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import { isPromise } from "node:util/types";
+import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
 
 import {
 	type AfterToolCallContext,
@@ -559,6 +560,7 @@ import {
 import { collectSubSessions, type SubSession } from "./sub-sessions";
 import { completionRecord, journalCompletion } from "./model-usage-journal";
 import {
+	PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE,
 	type BranchSummaryEntry,
 	isAutomaticForkTrigger,
 	type NewSessionOptions,
@@ -2792,7 +2794,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				await this.#setModelWithProviderSessionReset(model);
 			},
 			clearActiveRetryFallback: () => this.#recovery.clearActiveRetryFallback(),
-			clearInheritedProviderPromptCacheKey: () => this.#clearInheritedProviderPromptCacheKey(),
+			clearInheritedProviderPromptCacheKey: () => this.#retireInheritedProviderPromptCacheKey(),
 			magicKeywordEnabled: keyword => this.#magicKeywordEnabled(keyword),
 			emit: event => this.#emit(event),
 			emitSessionEvent: event => this.#emitSessionEvent(event),
@@ -3138,7 +3140,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			planModeEnabled: () => this.#planModeState?.enabled === true,
 			model: () => this.model,
 			memoryBackendSession: () => this,
-			clearInheritedProviderPromptCacheKey: () => this.#clearInheritedProviderPromptCacheKey(),
+			clearInheritedProviderPromptCacheKey: () => this.#retireInheritedProviderPromptCacheKey(),
 			clearMemoryPromotionSnapshot: () => this.#memory.clearPromotionSnapshot(),
 			captureMemoryPromotionSnapshot: prompt => this.#memory.capturePromotionSnapshot(prompt),
 			emitNotice: (level, message, source) => this.emitNotice(level, message, source),
@@ -7486,11 +7488,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#inheritedProviderPromptCacheKey = key;
 	}
 
-	#clearInheritedProviderPromptCacheKey(): void {
+	#clearInheritedProviderPromptCacheKey(): boolean {
 		const key = this.#inheritedProviderPromptCacheKey;
 		this.#inheritedProviderPromptCacheKey = undefined;
-		if (key !== undefined && this.agent.promptCacheKey === key) {
-			this.agent.promptCacheKey = undefined;
+		if (key === undefined || this.agent.promptCacheKey !== key) return false;
+		const retention = cfgProvidersCacheRetention.get(this.settings);
+		const cacheOptions = {
+			promptCacheKey: this.getPromptCacheKeyForModel(this.model),
+			sessionId: this.agent.sessionId,
+			cacheRetention: retention === "auto" ? undefined : retention,
+		};
+		const previousIdentity = getOpenAIPromptCacheKey(cacheOptions);
+		this.agent.promptCacheKey = undefined;
+		cacheOptions.promptCacheKey = this.getPromptCacheKeyForModel(this.model);
+		return previousIdentity !== getOpenAIPromptCacheKey(cacheOptions);
+	}
+
+	#retireInheritedProviderPromptCacheKey(): void {
+		if (this.#clearInheritedProviderPromptCacheKey()) {
+			this.sessionManager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
 		}
 	}
 

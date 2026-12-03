@@ -98,6 +98,7 @@ export class TranscriptReplica {
 				return mode.viewSession;
 			},
 			lastAssistantMessage: undefined,
+			lastAssistantCacheResetId: undefined,
 			servedModelTracker: new ServedModelTracker(),
 			statusLine: mode.statusLine,
 			updateEditorBorderColor: () => mode.updateEditorBorderColor(),
