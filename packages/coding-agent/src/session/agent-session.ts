@@ -7324,7 +7324,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	#retireInheritedProviderPromptCacheKey(): void {
-		if (this.#clearInheritedProviderPromptCacheKey()) {
+		if (this.#clearInheritedProviderPromptCacheKey() && this.model?.api === "openai-codex-responses") {
 			this.sessionManager.appendCustomEntry(PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE);
 		}
 	}
