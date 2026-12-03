@@ -10,7 +10,7 @@ import { getTestModel } from "./helpers/model-fixtures";
 const FOOTPRINT = 10_000;
 const TURNS = 3;
 const RESET_TURN = TURNS - 1;
-const MODEL = getTestModel("anthropic", model => model.api === "anthropic-messages" && !model.reasoning);
+const MODEL = getTestModel("anthropic", model => model.api === "anthropic-messages");
 const h = useSessionHarness({ anthropic: "test-key" });
 
 describe("Anthropic inherited system-prompt evidence", () => {
