@@ -147,6 +147,17 @@ describe("cache miss lifecycle suppression", () => {
 		expectRecordedReset((manager, previousId) => manager.branchWithSummary(previousId, "Rewind summary"));
 	});
 
+	it("does not explain a genuine miss with an unchanged-mode metadata update", () => {
+		const { ctx, manager, helpers } = fixture();
+		manager.appendModeChange("goal");
+		manager.appendMessage(turn("Warm reply", true, 1));
+		manager.appendModeChange("goal");
+		manager.appendMessage(turn("Reply after idle", false, FIVE_HOURS_MS + 1));
+		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain(CACHE_MISS_LABEL);
+		expect(replicaText(ctx, manager)).toContain(CACHE_MISS_LABEL);
+	});
+
 	it.each([
 		{ provider: "openai-codex", model: "another-model" },
 		{ provider: "another-provider", model: "gpt-6.1-sol" },
