@@ -130,13 +130,9 @@ export class TranscriptReplica {
 		const context = buildSessionContext(mode.viewSession.sessionManager.getBranch(leafId), leafId, undefined, {
 			transcript: true,
 		});
-		const explained = new WeakSet<AgentMessage>();
-		for (let i = 0; i < context.messages.length; i++) {
-			if (context.cacheMissExplainedAt?.[i]) explained.add(context.messages[i]!);
-		}
 		const steps = host.replaySteps(target, {
 			messages: replayed.map(item => item.message),
-			cacheMissExplainedAt: replayed.map(item => explained.has(item.message)),
+			cacheMissExplainedAt: replayed.map(item => context.cacheMissExplainedEntryIds?.has(item.entry.id) === true),
 			nextCacheMissExplained: context.nextCacheMissExplained,
 			clipped,
 		});
