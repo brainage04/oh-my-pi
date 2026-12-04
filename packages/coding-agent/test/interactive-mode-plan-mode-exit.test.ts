@@ -21,7 +21,7 @@ import { blockText, transcriptText } from "./helpers/transcript-text";
 const CACHE_MARKER_FOOTPRINT = 10_000;
 const CACHE_MARKER_IDLE_GAP_MS = 5 * 60 * 60 * 1000;
 const CACHE_MARKER_WIDTH = 120;
-const CACHE_MARKER_LABEL = "cache miss · 10K tokens";
+const CACHE_MARKER_LABEL = "cache miss ·";
 
 describe("InteractiveMode plan mode exit", () => {
 	let streamFn: StreamFn | undefined;
