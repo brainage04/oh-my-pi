@@ -215,6 +215,9 @@ describe("discarding a failed turn on a long session", () => {
 		manager.appendSamplingChange(sampling);
 		const samplingId = manager.getEntries().at(-1)?.id;
 		const tierId = manager.appendServiceTierChange(null);
+		const latestSampling = { temperature: 0.75 };
+		manager.appendSamplingChange(latestSampling);
+		const latestSamplingId = manager.getEntries().at(-1)?.id;
 		await manager.flush();
 		const parentId = branchToParentOf(failedId);
 
@@ -235,16 +238,44 @@ describe("discarding a failed turn on a long session", () => {
 			// The original entries stay in the journal, off the branch.
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: failedId }));
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: tierId }));
-			expect(reloaded.getSamplingOverrides()).toEqual(sampling);
+			expect(manager.getSamplingOverrides()).toEqual(latestSampling);
+			expect(reloaded.getSamplingOverrides()).toEqual(latestSampling);
 			expect(reloaded.getEntries().find(entry => entry.id === samplingId)).toMatchObject({
 				type: "sampling_change",
 				activeLeafId: failedId,
 			});
-			expect(reloaded.getEntries().filter(entry => entry.type === "sampling_change").at(-1)).toMatchObject({
-				activeLeafId: parentId,
-				parentId,
-				sampling,
+			expect(reloaded.getEntries().find(entry => entry.id === latestSamplingId)).toMatchObject({
+				type: "sampling_change",
+				activeLeafId: tierId,
+				sampling: latestSampling,
 			});
+		} finally {
+			await reloaded.close();
+		}
+	});
+
+	it("keeps premium-only billed attempts in the transcript after discard and reload", async () => {
+		const failedId = manager.appendMessage({
+			role: "assistant",
+			content: [],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			stopReason: "error",
+			errorMessage: "Provider stopped",
+			timestamp: Date.now(),
+			usage: { ...USAGE, input: 0, output: 0, totalTokens: 0, premiumRequests: 1 },
+		});
+		branchToParentOf(failedId);
+		await manager.discardEntryDurably(failedId);
+		const reloaded = await SessionManager.open(sessionFile, tempDir.path());
+		try {
+			const attempt = expect.objectContaining({
+				role: "assistant",
+				usage: expect.objectContaining({ premiumRequests: 1 }),
+			});
+			expect(reloaded.buildSessionContext({ transcript: true }).messages).toContainEqual(attempt);
+			expect(reloaded.buildSessionContext().messages).not.toContainEqual(attempt);
 		} finally {
 			await reloaded.close();
 		}
