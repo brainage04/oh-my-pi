@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
 import {
-	__resetProfileSnapshotForTests,
+	__saveDirsForTests,
 	getActiveProfile,
 	getAgentDir,
 	setAgentDir,
@@ -12,35 +12,13 @@ import {
 } from "@oh-my-pi/pi-utils/dirs";
 import { runCli } from "../src/cli";
 
-/**
- * Snapshots the process-wide profile state a test group changes (the active profile, the agent
- * directory and the profile and config-directory environment) and returns what puts it back.
- */
 function captureProfileState(): () => void {
-	const profile = getActiveProfile();
-	const agentDir = getAgentDir();
-	const env = {
-		PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
-		OMP_PROFILE: process.env.OMP_PROFILE,
-		PI_PROFILE: process.env.PI_PROFILE,
-		PI_CONFIG_DIR: process.env.PI_CONFIG_DIR,
-	};
-	const setEnv = (key: keyof typeof env) => {
-		const value = env[key];
-		if (value === undefined) delete process.env[key];
-		else process.env[key] = value;
-	};
+	const restoreDirs = __saveDirsForTests();
+	const configDir = process.env.PI_CONFIG_DIR;
 	return () => {
-		setProfile(undefined);
-		setEnv("PI_CONFIG_DIR");
-		if (profile) setProfile(profile);
-		else if (env.PI_CODING_AGENT_DIR !== undefined) setAgentDir(agentDir);
-		else setProfile(undefined);
-		// `setProfile` clears the profile variables, so they go back last.
-		setEnv("OMP_PROFILE");
-		setEnv("PI_PROFILE");
-		setEnv("PI_CODING_AGENT_DIR");
-		__resetProfileSnapshotForTests();
+		if (configDir === undefined) delete process.env.PI_CONFIG_DIR;
+		else process.env.PI_CONFIG_DIR = configDir;
+		restoreDirs();
 	};
 }
 
@@ -301,6 +279,26 @@ describe("captureProfileState", () => {
 			expect(process.env.PI_PROFILE).toBe("inherited-pi");
 		} finally {
 			restoreOriginal();
+		}
+	});
+
+	it("restores the saved default directory behind an active named profile", async () => {
+		const restoreOriginal = captureProfileState();
+		const customDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-profile-default-"));
+		try {
+			setProfile(undefined);
+			setAgentDir(customDir);
+			setProfile("work");
+			const restore = captureProfileState();
+			setProfile(undefined);
+			setAgentDir(path.join(customDir, "other"));
+			restore();
+			expect(getActiveProfile()).toBe("work");
+			setProfile(undefined);
+			expect(getAgentDir()).toBe(customDir);
+		} finally {
+			restoreOriginal();
+			await fs.rm(customDir, { recursive: true, force: true });
 		}
 	});
 });

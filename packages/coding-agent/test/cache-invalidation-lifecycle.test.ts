@@ -19,7 +19,7 @@ const RENDER_WIDTH = 120;
 const BILLED_ATTEMPT_COST = 0.030064;
 const BILLED_ATTEMPT_COST_LABEL = "$0.030064";
 const FOOTPRINT = 10_000;
-const CACHE_MISS_LABEL = "cache miss · 10K tokens";
+const CACHE_MISS_LABEL = "cache miss ·";
 const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
 
 function turn(
@@ -57,9 +57,10 @@ async function expectRecordedEvent(
 		initialMode = "none",
 		resets = true,
 		compactBeforeWarm = false,
-	}: { initialMode?: string; resets?: boolean; compactBeforeWarm?: boolean } = {},
+		clearsBaseline = false,
+	}: { initialMode?: string; resets?: boolean; compactBeforeWarm?: boolean; clearsBaseline?: boolean } = {},
 ): Promise<void> {
-	const { ctx, manager, controller } = fixture();
+	const { ctx, manager, helpers, controller } = fixture();
 	manager.appendSessionInit({ systemPrompt: ["Stable instructions"], task: "Task", tools: ["read"] });
 	manager.appendModeChange(initialMode);
 	if (compactBeforeWarm) {
@@ -72,25 +73,38 @@ async function expectRecordedEvent(
 		return id;
 	};
 	const rendered = () => {
-		const texts = [transcriptText(ctx.shell, RENDER_WIDTH), replicaText(ctx, manager)];
+		const texts = [
+			{ text: transcriptText(ctx.shell, RENDER_WIDTH), hasPrevious: !clearsBaseline },
+			{ text: replicaText(ctx, manager), hasPrevious: true },
+		];
 		for (const collapseCompactedHistory of [false, true]) {
 			const replay = fixture(manager);
 			replay.helpers.renderSessionContext(
 				manager.buildSessionContext({ transcript: true, collapseCompactedHistory }),
 			);
-			texts.push(transcriptText(replay.ctx.shell, RENDER_WIDTH));
+			texts.push({
+				text: transcriptText(replay.ctx.shell, RENDER_WIDTH),
+				hasPrevious: !clearsBaseline || !collapseCompactedHistory,
+			});
 		}
 		return texts;
 	};
 	const previousId = await finishRecorded(turn("Warm reply", true, 1));
 	await record(manager, previousId);
+	if (clearsBaseline) {
+		ctx.shell.transcript.clear();
+		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true, collapseCompactedHistory: true }));
+	}
 	const firstCold = turn("Reply after recorded event", false, FIVE_HOURS_MS + 1);
 	await finishRecorded(firstCold);
-	const firstMarkerCount = resets ? 0 : 1;
-	for (const text of rendered()) expect(text.split(CACHE_MISS_LABEL).length - 1).toBe(firstMarkerCount);
+	for (const { text, hasPrevious } of rendered()) {
+		expect(text.split(CACHE_MISS_LABEL).length - 1).toBe(hasPrevious ? 1 : 0);
+		if (hasPrevious) expect(text.includes("10K tokens · unknown")).toBe(!resets);
+	}
 	await finishRecorded(turn("Cache warmed again", true, firstCold.timestamp + 1));
 	await finishRecorded(turn("Reply after another idle gap", false, firstCold.timestamp + FIVE_HOURS_MS + 1));
-	for (const text of rendered()) expect(text.split(CACHE_MISS_LABEL).length - 1).toBe(firstMarkerCount + 1);
+	for (const { text, hasPrevious } of rendered())
+		expect(text.split(CACHE_MISS_LABEL).length - 1).toBe((hasPrevious ? 1 : 0) + 1);
 }
 
 function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafId?: string): string {
@@ -151,7 +165,7 @@ async function finish(controller: EventController, message: AssistantMessage): P
 	await emit(controller, "message_end", { message });
 }
 
-describe("cache miss lifecycle suppression", () => {
+describe("cache miss lifecycle reasons", () => {
 	useEventControllerEnv();
 
 	it.each([
@@ -271,9 +285,13 @@ describe("cache miss lifecycle suppression", () => {
 		},
 	);
 
-	it.each(["stop", "aborted"] as const)(
-		"keeps a trailing discarded billed %s attempt in full replay and the selected replica",
-		async stopReason => {
+	it.each([
+		{ stopReason: "stop", premium: false },
+		{ stopReason: "aborted", premium: false },
+		{ stopReason: "stop", premium: true },
+	] as const)(
+		"keeps a trailing discarded billed $stopReason attempt in full replay and the selected replica (premium=$premium)",
+		async ({ stopReason, premium }) => {
 			const { ctx, manager, helpers } = fixture();
 			const userId = manager.appendMessage({ role: "user", content: "Request before discard", timestamp: 0 });
 			const discardedId = manager.appendMessage(
@@ -281,10 +299,12 @@ describe("cache miss lifecycle suppression", () => {
 					content: stopReason === "aborted" ? [{ type: "text", text: "Discarded partial answer" }] : [],
 					stopReason,
 					errorMessage: stopReason === "aborted" ? "Aborted by user" : undefined,
-					usage: {
-						...turn("", false, 1).usage,
-						cost: { ...assistant().usage.cost, total: BILLED_ATTEMPT_COST },
-					},
+					usage: premium
+						? { ...assistant().usage, premiumRequests: 1 }
+						: {
+								...turn("", false, 1).usage,
+								cost: { ...assistant().usage.cost, total: BILLED_ATTEMPT_COST },
+							},
 				}),
 			);
 			await manager.discardEntryDurably(discardedId);
@@ -297,7 +317,7 @@ describe("cache miss lifecycle suppression", () => {
 			helpers.renderSessionContext(selectedContext);
 			for (const text of [transcriptText(ctx.shell, RENDER_WIDTH), replicaText(ctx, manager, selectedLeafId)]) {
 				expect(text.split(stopReason === "aborted" ? "Aborted attempt" : "No visible response").length - 1).toBe(1);
-				expect(text).toContain(BILLED_ATTEMPT_COST_LABEL);
+				if (!premium) expect(text).toContain(BILLED_ATTEMPT_COST_LABEL);
 				expect(text).not.toContain("Unrelated branch reply");
 				if (stopReason === "aborted") expect(text).toContain("Discarded partial answer");
 			}
@@ -321,8 +341,8 @@ describe("cache miss lifecycle suppression", () => {
 		await expectRecordedEvent(manager => manager.appendModeChange(to), { initialMode: from, resets });
 	});
 
-	it("explains a durable context reset on every render path", async () => {
-		await expectRecordedEvent(manager => manager.appendResetBoundary());
+	it("starts a new comparison baseline after a durable context reset on every render path", async () => {
+		await expectRecordedEvent(manager => manager.appendResetBoundary(), { clearsBaseline: true });
 	});
 
 	it("explains a real branch rewrite on every render path", async () => {
@@ -427,12 +447,12 @@ describe("cache miss lifecycle suppression", () => {
 		else manager.appendModelChange("openai-codex/gpt-6.1-sol");
 		manager.appendMessage(turn("Reply after reset", false, FIVE_HOURS_MS + 1));
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		const label = reset === "compaction" ? "cache miss · History compacted" : `${CACHE_MISS_LABEL} · unknown`;
+		const label = reset === "compaction" ? "cache miss · History compacted" : "cache miss · 10K tokens · unknown";
 		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain(label);
 		expect(replicaText(ctx, manager)).toContain(label);
 	});
 
-	it("preserves compaction suppression when a dangling tool call rewrites the assistant", () => {
+	it("preserves compaction evidence when a dangling tool call rewrites the assistant", () => {
 		const { ctx, manager, helpers } = fixture();
 		const previousId = manager.appendMessage(turn("Warm reply", true, 1));
 		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
@@ -440,8 +460,8 @@ describe("cache miss lifecycle suppression", () => {
 		current.content.push({ type: "toolCall", id: "unpaired-call", name: "bash", arguments: { command: "pwd" } });
 		manager.appendMessage(current);
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
-		expect(replicaText(ctx, manager)).not.toContain(CACHE_MISS_LABEL);
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
+		expect(replicaText(ctx, manager)).toContain("cache miss · History compacted");
 	});
 
 	it("uses the selected branch's reset metadata without silencing genuine misses", () => {
@@ -451,9 +471,9 @@ describe("cache miss lifecycle suppression", () => {
 		manager.branch(previousId);
 		manager.appendCompaction("Summary", undefined, previousId, FOOTPRINT);
 		const resetId = manager.appendMessage(turn("Explained cold reply", false, FIVE_HOURS_MS + 1));
-		expect(replicaText(ctx, manager, missedId)).toContain(CACHE_MISS_LABEL);
+		expect(replicaText(ctx, manager, missedId)).toContain("cache miss · 10K tokens · unknown");
 		manager.branch(missedId);
-		expect(replicaText(ctx, manager, resetId)).not.toContain(CACHE_MISS_LABEL);
+		expect(replicaText(ctx, manager, resetId)).toContain("cache miss · History compacted");
 	});
 
 	it("preserves a genuine miss when assistant journaling follows live model rendering", async () => {
@@ -494,7 +514,7 @@ describe("cache miss lifecycle suppression", () => {
 		expect(helpers.truncateTranscriptFromMessage(user)).toBe(true);
 		const replacement = turn("Replacement reply", false, FIVE_HOURS_MS + 1);
 		await finish(controller, replacement);
-		expect(transcriptText(ctx.shell, RENDER_WIDTH)).not.toContain(CACHE_MISS_LABEL);
+		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
 		manager.appendMessage(replacement);
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
 		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");

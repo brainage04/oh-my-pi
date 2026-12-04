@@ -24,7 +24,7 @@ const harness = useSessionHarness();
 const IDLE_MS = 5 * 60 * 60 * 1000;
 const FOOTPRINT = 10_000;
 const WIDTH = 120;
-const LABEL = "cache miss · 10K tokens";
+const LABEL = "cache miss ·";
 const PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE = "provider-cache-identity-change";
 const CODEX_MODEL = getTestModel("openai-codex", model => model.reasoning);
 const ANTHROPIC_MODEL = getTestModel("anthropic", model => model.reasoning);
@@ -186,6 +186,7 @@ describe("thinking changes and effective cache identity", () => {
 			const expectMarkers = (count: number) => {
 				const markers = (text: string) => text.split(LABEL).length - 1;
 				expect(markers(transcriptText(ctx.shell, WIDTH))).toBe(count);
+				if (count === 1) expect(transcriptText(ctx.shell, WIDTH).includes("10K tokens · unknown")).toBe(!explained);
 				for (const collapseCompactedHistory of [false, true]) {
 					ctx.shell.transcript.clear();
 					helpers.renderSessionContext(
@@ -196,10 +197,10 @@ describe("thinking changes and effective cache identity", () => {
 				expect(markers(replicaText())).toBe(count);
 			};
 			await finish(turn(false, IDLE_MS + 1, model));
-			expectMarkers(explained ? 0 : 1);
+			expectMarkers(1);
 			await finish(turn(true, IDLE_MS + 2, model));
 			await finish(turn(false, IDLE_MS * 2 + 2, model));
-			expectMarkers(explained ? 1 : 2);
+			expectMarkers(2);
 			expect(
 				manager
 					.getBranch()
@@ -277,7 +278,9 @@ describe("thinking changes and effective cache identity", () => {
 					});
 					cfgDisplayCacheMissMarker.set(ctx.settings, true);
 					new UiHelpers(ctx).renderSessionContext(context);
-					expect(transcriptText(ctx.shell, WIDTH)).not.toContain(LABEL);
+					expect(transcriptText(ctx.shell, WIDTH)).toContain(
+						"cache miss · Effective prompt cache key changed (accounting boundary)",
+					);
 				}
 			}
 		},

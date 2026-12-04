@@ -1,9 +1,24 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getProfileRootDir, profileFromSessionPath } from "@oh-my-pi/pi-utils/dirs";
 import { chooseSessionProfile } from "../src/cli/session-profile";
+
+let profileTree: string;
+let savedConfigDir: string | undefined;
+
+beforeEach(async () => {
+	savedConfigDir = process.env.PI_CONFIG_DIR;
+	profileTree = await fs.mkdtemp(path.join(os.tmpdir(), "omp-session-profile-"));
+	process.env.PI_CONFIG_DIR = path.relative(os.homedir(), profileTree);
+});
+
+afterEach(async () => {
+	if (savedConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
+	else process.env.PI_CONFIG_DIR = savedConfigDir;
+	await fs.rm(profileTree, { recursive: true, force: true });
+});
 
 describe("profileFromSessionPath", () => {
 	it("names the profile whose root holds the session file", () => {
@@ -12,7 +27,7 @@ describe("profileFromSessionPath", () => {
 	});
 
 	it("returns undefined for a default-profile session", () => {
-		expect(profileFromSessionPath(path.join(os.homedir(), ".omp", "agent", "sessions", "s.jsonl"))).toBeUndefined();
+		expect(profileFromSessionPath(path.join(getProfileRootDir(undefined), "agent", "sessions", "s.jsonl"))).toBeUndefined();
 	});
 
 	it("returns undefined for a path outside every profile root", () => {
@@ -75,7 +90,10 @@ describe("profileFromSessionPath", () => {
 });
 
 describe("chooseSessionProfile", () => {
-	const workSession = path.join(getProfileRootDir("work"), "agent", "sessions", "-tmp", "s.jsonl");
+	let workSession: string;
+	beforeEach(() => {
+		workSession = path.join(getProfileRootDir("work"), "agent", "sessions", "-tmp", "s.jsonl");
+	});
 
 	it("takes the profile from the session file when no --profile was given", () => {
 		expect(chooseSessionProfile(undefined, workSession)).toEqual({ kind: "session", profile: "work" });

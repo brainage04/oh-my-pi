@@ -312,7 +312,7 @@
 
       function hasAttemptUsage(msg) {
         const usage = msg.usage;
-        return usage && (usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.cost?.total > 0);
+        return usage && (usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.premiumRequests > 0 || usage.cost?.total > 0);
       }
 
       function isEmptyAttempt(msg) {

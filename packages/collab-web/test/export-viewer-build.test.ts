@@ -35,6 +35,7 @@ it("pins the exact uploaded bytes and removes only obsolete content-addressed fi
 		file: `export-viewer-${digest.toHex()}.js`,
 		integrity: `sha256-${digest.toBase64()}`,
 		size: bytes.length,
+		source,
 	});
 	expect(await output("viewer.generated.json").json()).toEqual(metadata);
 	expect(await obsolete.exists()).toBe(false);
