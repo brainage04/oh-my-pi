@@ -310,4 +310,25 @@ describe("HTML export billed attempts", () => {
 		expect(card.textContent).toContain("$0.030064");
 		expect(sidebar(rendered).some(label => label.includes("assistant:"))).toBe(true);
 	});
+
+	test("shows premium-only empty attempts in the transcript and sidebar", () => {
+		const attempt = messageEntry("attempt", null, {
+			role: "assistant",
+			content: [],
+			stopReason: "stop",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				premiumRequests: 1,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		});
+		const next = messageEntry("next", "attempt", { role: "user", content: "Continue" });
+		const rendered = renderExportViewer([attempt, next], "next");
+		expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("No visible response");
+		expect(sidebar(rendered).some(label => label.includes("assistant:"))).toBe(true);
+	});
 });
