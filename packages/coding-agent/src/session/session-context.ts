@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { customMessageEntryMessage, isUserRequestEntry, textContent } from "./transcript/transcript-entry";
+import { assistantUsageIsBilled } from "./transcript/transcript-render-helpers";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import {
 	canReplayRemoteCompaction,
@@ -571,9 +572,7 @@ export function buildSessionContext(
 		) {
 			const discarded = byId.get(entry.details.discardedEntryId);
 			if (discarded?.type === "message" && discarded.message.role === "assistant") {
-				const usage = discarded.message.usage;
-				if (usage.input + usage.cacheRead + usage.cacheWrite + usage.output > 0)
-					pushMessage(discarded.message, discarded.id);
+				if (assistantUsageIsBilled(discarded.message.usage)) pushMessage(discarded.message, discarded.id);
 			}
 		}
 		cacheResets?.observeEntry(entry);

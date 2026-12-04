@@ -206,7 +206,7 @@ describe("discarding a failed turn on a long session", () => {
 		}
 	});
 
-	it("re-appends a metadata child on the kept chain", async () => {
+	it.each([false, true])("re-appends metadata without overriding a newer sampling snapshot (%s)", async superseded => {
 		const failedId = appendFailedTurn();
 		// A metadata child of the failed turn, as a tier change during a retried
 		// turn would be: it must stay on the chain without touching the failed
@@ -215,8 +215,8 @@ describe("discarding a failed turn on a long session", () => {
 		manager.appendSamplingChange(sampling);
 		const samplingId = manager.getEntries().at(-1)?.id;
 		const tierId = manager.appendServiceTierChange(null);
-		const latestSampling = { temperature: 0.75 };
-		manager.appendSamplingChange(latestSampling);
+		const latestSampling = superseded ? { temperature: 0.75 } : sampling;
+		if (superseded) manager.appendSamplingChange(latestSampling);
 		const latestSamplingId = manager.getEntries().at(-1)?.id;
 		await manager.flush();
 		const parentId = branchToParentOf(failedId);
@@ -244,11 +244,19 @@ describe("discarding a failed turn on a long session", () => {
 				type: "sampling_change",
 				activeLeafId: failedId,
 			});
-			expect(reloaded.getEntries().find(entry => entry.id === latestSamplingId)).toMatchObject({
-				type: "sampling_change",
-				activeLeafId: tierId,
-				sampling: latestSampling,
-			});
+			if (superseded) {
+				expect(reloaded.getEntries().find(entry => entry.id === latestSamplingId)).toMatchObject({
+					type: "sampling_change",
+					activeLeafId: tierId,
+					sampling: latestSampling,
+				});
+			} else {
+				expect(reloaded.getEntries().filter(entry => entry.type === "sampling_change").at(-1)).toMatchObject({
+					activeLeafId: parentId,
+					parentId,
+					sampling,
+				});
+			}
 		} finally {
 			await reloaded.close();
 		}

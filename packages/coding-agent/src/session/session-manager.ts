@@ -4597,8 +4597,10 @@ export class SessionManager {
 		let leafId = entry.parentId;
 		if (canReparentChildren) {
 			this.#setLeaf(leafId);
+			const latestSamplingId = this.#entries.findLast(candidate => candidate.type === "sampling_change")?.id;
 			for (const child of children) {
-				if (child.type === "sampling_change") this.appendSamplingChange(child.sampling);
+				if (child.type === "sampling_change" && child.id === latestSamplingId)
+					this.appendSamplingChange(child.sampling);
 				else if (child.type === "service_tier_change") leafId = this.appendServiceTierChange(child.serviceTier);
 			}
 		}

@@ -31,7 +31,7 @@ import { blockText, transcriptText } from "../helpers/transcript-text";
 const CACHE_MARKER_FOOTPRINT = 10_000;
 const CACHE_MARKER_IDLE_GAP_MS = 5 * 60 * 60 * 1000;
 const CACHE_MARKER_WIDTH = 120;
-const CACHE_MARKER_LABEL = "cache miss · 10K tokens";
+const CACHE_MARKER_LABEL = "cache miss ·";
 
 interface InputWaiter {
 	done: Promise<void>;
@@ -138,7 +138,7 @@ describe("InteractiveMode goal mode integration", () => {
 	}
 
 	it.each(["entry", "exit"] as const)(
-		"suppresses the live goal %s reset and preserves later genuine misses",
+		"explains the live goal %s reset and preserves later genuine misses",
 		async transition => {
 			await initMode();
 			cfgDisplayCacheMissMarker.set(session.settings, true);
@@ -181,21 +181,21 @@ describe("InteractiveMode goal mode integration", () => {
 			else await pauseGoal();
 			const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
 			await finish(message("Reply after goal transition", firstColdTimestamp, false));
-			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).not.toContain(CACHE_MARKER_LABEL);
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).toContain("cache miss · Prompt mode changed");
 			mode.shell.transcript.clear();
 			mode.renderSessionContext(session.buildTranscriptSessionContext());
-			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).not.toContain(CACHE_MARKER_LABEL);
-			expect(replicaText()).not.toContain(CACHE_MARKER_LABEL);
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH)).toContain("cache miss · Prompt mode changed");
+			expect(replicaText()).toContain("cache miss · Prompt mode changed");
 
 			await finish(message("Cache warmed again", firstColdTimestamp + 1, true));
 			await finish(
 				message("Reply after another idle gap", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false),
 			);
-			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(1);
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(2);
 			mode.shell.transcript.clear();
 			mode.renderSessionContext(session.buildTranscriptSessionContext());
-			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(1);
-			expect(replicaText().split(CACHE_MARKER_LABEL).length - 1).toBe(1);
+			expect(transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1).toBe(2);
+			expect(replicaText().split(CACHE_MARKER_LABEL).length - 1).toBe(2);
 		},
 	);
 
@@ -267,7 +267,7 @@ describe("InteractiveMode goal mode integration", () => {
 				);
 				const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
 				await finish("The second review is complete.", firstColdTimestamp, false);
-				const expectedMarkers = transition === "active pause" ? 0 : 1;
+				const expectedMarkers = 1;
 				expect(markerCount()).toBe(expectedMarkers);
 
 				await finish("The third review is complete.", firstColdTimestamp + 1, true);
