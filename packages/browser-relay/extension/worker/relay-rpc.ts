@@ -8,7 +8,6 @@ import { relayOverlay } from "./overlay-host";
 import type { RelayLink } from "./relay";
 import { findDownload, relayInitiatedDetachTabs } from "./relay-events";
 import { focusTab, removeTab, snapshot } from "./tabs";
-import { createTaskTab } from "./task-window";
 
 /** Run one relay RPC; `origin` is the link epoch it came in on, which alone can carry its answer. */
 export async function runRelayRpc(request: RelayRpcRequest, origin: RelayLink): Promise<unknown> {
@@ -37,7 +36,7 @@ export async function runRelayRpc(request: RelayRpcRequest, origin: RelayLink): 
 			return await (request.clearForeignFrames ? pastForeignFrames(request.tabId, send) : send());
 		}
 		case "createTab": {
-			const tab = await createTaskTab(request.url);
+			const tab = await chrome.tabs.create({ url: request.url, active: request.active ?? true });
 			const snap = snapshot(tab);
 			if (!snap) throw new Error("created tab has no id");
 			// The relay failed this call when its link ended, so nobody learns this tab's id to close it later.

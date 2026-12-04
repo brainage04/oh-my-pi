@@ -28,7 +28,6 @@ import { RPC_ABORT_LINE, RpcSessions } from "./worker/rpc-sessions";
 import { installSchedules } from "./worker/schedules";
 import { installSidePanel } from "./worker/side-panel";
 import { tabContext } from "./worker/tabs";
-import { installTaskWindowCleanup } from "./worker/task-window";
 import { installTeach } from "./worker/teach";
 
 const hub = new PanelHub((port, windowId) => {
@@ -69,7 +68,6 @@ setRelayHandlers({
 	},
 });
 installRelayEvents();
-installTaskWindowCleanup();
 installPanelHandlers(ctx, rpcSessions);
 installOverlayEvents({
 	emit: event => hub.emit(event),
