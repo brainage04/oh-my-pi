@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fork patches
+
+- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
+- `omp --restore` and `omp --resume` select the profile that owns an explicit session file and reject a conflicting `--profile`. Recovery and exit hints include that profile.
+- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
+- Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
+- GLM 4.7+ requests on Z.ai and Zhipu hosts carry `thinking.clear_thinking: false`.
+- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
+- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
+- Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
+- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
+- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
+
 ## [19.4.3] - 2026-12-04
 
 ### Added
@@ -367,21 +380,6 @@
 - `/models` explains why a role or preset name is refused, and Tern shows the naming rule beside the field ([#21226](https://github.com/can1357/oh-my-pi/pull/21226) by [@peterrauscher](https://github.com/peterrauscher))
 - Mnemopi first-turn auto-recall no longer holds the first prompt while the embedder is busy; after 10 seconds it recalls by keyword instead ([#21173](https://github.com/can1357/oh-my-pi/issues/21173))
 - `timeout` in the bash tool waits for commands that handle its signal, and sends `KILL` only with `-k`, as GNU `timeout` does ([#21166](https://github.com/can1357/oh-my-pi/issues/21166))
-### Added
-
-- The log names a stuck TUI event handler: when one link of the session-event dispatch chain stays in flight for more than 5 seconds, omp writes one `TUI dispatch link stalled` warning with the event type, how long it has run and which events wait behind it.
-
-### Fixed
-
-- A failed turn no longer rewrites the whole session file when it is dropped, so long sessions stop stalling and wearing the disk after provider errors.
-- `omp --restore` and `omp --resume` of a session file stored under a named profile's root now activate that profile instead of the default one, and refuse a `--profile` that names a different profile instead of opening the file with the wrong credentials. The exit and `[Recovery]` hints name the session's profile. A profile whose root directory is itself a symlink is recognised too.
-- `omp --restore` no longer relaunches a subagent whose run already delivered a terminal result to its parent: only subagents whose turn the stopping process cut off go on.
-- A session past the provider's image limit no longer rewrites the whole prompt cache on every new image: the oldest images are dropped a quarter of the limit at a time, so the cached prefix changes once per step ([#15230](https://github.com/can1357/oh-my-pi/issues/15230))
-- GLM 4.7 and later on Z.ai and Zhipu hosts now keep their earlier reasoning in context: requests carry `thinking.clear_thinking: false`, which Z.ai's standard API endpoint needs before GLM-5.4 to stop clearing it. Other models on the same wire format and GLM behind a gateway such as OpenCode Go are unchanged.
-- DeepSeek reasoning models reached through OpenRouter now carry the reasoning of every earlier assistant turn when a request is rebuilt from history (after a model or host switch), as DeepSeek's own API requires, instead of only the tool-call turns. A turn that kept no reasoning is sent an empty `reasoning_content` on the chat route. The bundled OpenRouter DeepSeek rows carry the change.
-- Idle prompt-cache warming now keeps a 1-hour cache entry warm for 3 hours after the session's last request (refreshes at 54, 108 and 162 minutes), where it used to refresh only 5-minute entries and let every 1-hour entry expire once the agent settled. A 5-minute entry keeps its 30-minute window.
-- A URL read moves on to the next user agent when the server sends no response headers within 5 seconds, instead of waiting out the whole timeout under each one. www.minecraft.net never answers the `curl/8.0` and TextBot agents, so a read of its pages took a minute or aborted, and now takes about 10 seconds. The last user agent still gets the full timeout, so a slow site that answers it still reads.
-- A draft with ten or more attached images keeps all of them. Chip `📷 #1` is the front of chip `📷 #10`, so chip 10 to 19 expanded to the marker of image 1 followed by a stray digit (`[Image #1, 1568x914]0`), chip 42 to `[Image #4, …]2`, and the submission kept only the images its text still named (42 pasted, 9 sent). The composer now matches the longest chip label at each position, for image, video and text chips, and its chip band no longer shows chip 1 for a draft that holds only chip 10.
 
 ## [19.4.0] - 2026-11-30
 

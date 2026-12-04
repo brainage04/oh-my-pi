@@ -86,80 +86,75 @@ describe("InteractiveMode plan mode exit", () => {
 		expect(session.getPlanModeState()?.reentry).toBe(false);
 	});
 
-	for (const transition of ["active pause", "paused disable"] as const) {
-		it.each(["live", "full replay", "collapsed replay", "replica"] as const)(
-			`renders the plan ${transition} cache boundary in %s and detects a later idle miss`,
-			async surface => {
-				const { mode, session } = h;
-				vi.spyOn(vcs, "repo").mockReturnValue(null);
-				vi.spyOn(vcs, "git").mockReturnValue(null);
-				await mode.init({ suppressWelcomeIntro: true });
-				cfgDisplayCacheMissMarker.set(session.settings, true);
-				cfgDisplayCacheMissMarker.set(settings, true);
-				await executeBuiltinSlashCommand("/plan", { ctx: mode });
-				if (transition === "paused disable") await executeBuiltinSlashCommand("/plan", { ctx: mode });
-				const controller = new EventController(mode);
-				const finish = async (text: string, timestamp: number, warm: boolean) => {
-					const reply = assistant(text, {
-						provider: "openai-codex",
-						model: "gpt-6.1-sol",
-						timestamp,
-						usage: {
-							...assistant().usage,
-							input: warm ? 1 : CACHE_MARKER_FOOTPRINT,
-							cacheRead: warm ? CACHE_MARKER_FOOTPRINT : 0,
-							totalTokens: warm ? CACHE_MARKER_FOOTPRINT + 1 : CACHE_MARKER_FOOTPRINT,
-						},
-					});
-					session.sessionManager.appendMessage(reply);
-					await emit(controller, "message_start", { message: reply });
-					await emit(controller, "message_end", { message: reply });
-				};
-				const markerCount = () => {
-					if (surface === "replica") {
-						const replica = mode.createTranscriptReplica(
-							session.sessionManager.getBranch().filter(isTranscriptEntry),
-							false,
+	it.each(["live", "full replay", "collapsed replay", "replica"] as const)(
+		"renders the plan exit cache boundary in %s and detects a later idle miss",
+		async surface => {
+			const { mode, session } = h;
+			vi.spyOn(vcs, "repo").mockReturnValue(null);
+			vi.spyOn(vcs, "git").mockReturnValue(null);
+			await mode.init({ suppressWelcomeIntro: true });
+			cfgDisplayCacheMissMarker.set(session.settings, true);
+			cfgDisplayCacheMissMarker.set(settings, true);
+			await executeBuiltinSlashCommand("/plan", { ctx: mode });
+			const controller = new EventController(mode);
+			const finish = async (text: string, timestamp: number, warm: boolean) => {
+				const reply = assistant(text, {
+					provider: "openai-codex",
+					model: "gpt-6.1-sol",
+					timestamp,
+					usage: {
+						...assistant().usage,
+						input: warm ? 1 : CACHE_MARKER_FOOTPRINT,
+						cacheRead: warm ? CACHE_MARKER_FOOTPRINT : 0,
+						totalTokens: warm ? CACHE_MARKER_FOOTPRINT + 1 : CACHE_MARKER_FOOTPRINT,
+					},
+				});
+				session.sessionManager.appendMessage(reply);
+				await emit(controller, "message_start", { message: reply });
+				await emit(controller, "message_end", { message: reply });
+			};
+			const markerCount = () => {
+				if (surface === "replica") {
+					const replica = mode.createTranscriptReplica(
+						session.sessionManager.getBranch().filter(isTranscriptEntry),
+						false,
+					);
+					try {
+						return (
+							replica
+								.blocks()
+								.map(block => blockText(block, CACHE_MARKER_WIDTH))
+								.join("\n")
+								.split(CACHE_MARKER_LABEL).length - 1
 						);
-						try {
-							return (
-								replica
-									.blocks()
-									.map(block => blockText(block, CACHE_MARKER_WIDTH))
-									.join("\n")
-									.split(CACHE_MARKER_LABEL).length - 1
-							);
-						} finally {
-							replica.dispose();
-						}
+					} finally {
+						replica.dispose();
 					}
-					if (surface !== "live") {
-						mode.shell.transcript.clear();
-						mode.renderSessionContext(
-							session.buildTranscriptSessionContext({
-								collapseCompactedHistory: surface === "collapsed replay",
-							}),
-						);
-					}
-					return transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1;
-				};
+				}
+				if (surface !== "live") {
+					mode.shell.transcript.clear();
+					mode.renderSessionContext(
+						session.buildTranscriptSessionContext({
+							collapseCompactedHistory: surface === "collapsed replay",
+						}),
+					);
+				}
+				return transcriptText(mode.shell, CACHE_MARKER_WIDTH).split(CACHE_MARKER_LABEL).length - 1;
+			};
 
-				await finish("The first review is complete.", 1, true);
-				await executeBuiltinSlashCommand("/plan", { ctx: mode });
-				expect(session.sessionManager.buildSessionContext().mode).toBe(
-					transition === "active pause" ? "plan_paused" : "none",
-				);
-				const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
-				await finish("The second review is complete.", firstColdTimestamp, false);
-				const expectedMarkers = transition === "active pause" ? 0 : 1;
-				expect(markerCount()).toBe(expectedMarkers);
+			await finish("The first review is complete.", 1, true);
+			await executeBuiltinSlashCommand("/plan", { ctx: mode });
+			expect(session.sessionManager.buildSessionContext().mode).toBe("none");
+			const firstColdTimestamp = CACHE_MARKER_IDLE_GAP_MS + 1;
+			await finish("The second review is complete.", firstColdTimestamp, false);
+			const expectedMarkers = 1;
+			expect(markerCount()).toBe(expectedMarkers);
 
-				await finish("The third review is complete.", firstColdTimestamp + 1, true);
-				await finish("The final review is complete.", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false);
-				expect(markerCount()).toBe(expectedMarkers + 1);
-			},
-		);
-	}
+			await finish("The third review is complete.", firstColdTimestamp + 1, true);
+			await finish("The final review is complete.", firstColdTimestamp + CACHE_MARKER_IDLE_GAP_MS + 1, false);
+			expect(markerCount()).toBe(expectedMarkers + 1);
+		},
+	);
 
 	it("allows /plan to exit an active plan mode after plan.enabled is disabled", async () => {
 		await h.mode.handlePlanModeCommand();

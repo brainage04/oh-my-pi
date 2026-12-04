@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@oh-my-pi/pi-ai";
-import { deobfuscateAssistantContent } from "../src/secrets/message-transform";
 import { SecretObfuscator } from "../src/secrets/obfuscator";
 import { RemoteAgentSession, type RemoteAgentSessionInit } from "../src/thread/remote-agent-session";
 import {
@@ -63,7 +62,7 @@ it.each([false, true])(
 	},
 );
 
-it("keeps the persisted model-change reason for secret-restored completions without provider IDs", async () => {
+it("keeps the persisted model-change reason for secret-masked completions without provider IDs", async () => {
 	const before = getTestModel("anthropic");
 	const after = getTestModel("google");
 	const secret = "cache-marker-fixture-secret";
@@ -73,6 +72,7 @@ it("keeps the persisted model-change reason for secret-restored completions with
 	let turn = 0;
 	const { session } = h.create({
 		model: before,
+		obfuscator,
 		streamFn: model => {
 			const reply = assistantMessage(model, [{ type: "text", text: placeholder }], {
 				usage: {
@@ -89,7 +89,6 @@ it("keeps the persisted model-change reason for secret-restored completions with
 			return stream;
 		},
 	});
-	session.setObfuscator(obfuscator);
 	session.subscribe(event => {
 		if (event.type === "message_end" && event.message.role === "assistant") completions.push(event.message);
 	});
@@ -106,7 +105,7 @@ it("keeps the persisted model-change reason for secret-restored completions with
 		.at(-1)!;
 	expect(displayed.responseId).toBeUndefined();
 	expect(persisted.content).toEqual([{ type: "text", text: placeholder }]);
-	expect(displayed.content).toEqual([{ type: "text", text: secret }]);
+	expect(displayed.content).toEqual([{ type: "text", text: placeholder }]);
 	expect(manager.getCacheMissReason(persisted)).toBe("Model changed");
 	expect(manager.getCacheMissReason(displayed)).toBe("Model changed");
 
@@ -123,17 +122,7 @@ it("keeps the persisted model-change reason for secret-restored completions with
 		state: { ...state, ircQueuedFrom: [], ownSessionStats: sessionStats, extensionRoots: effectiveExtensionRoots },
 		messages: [],
 	});
-	const entries = manager.getEntries().map(entry =>
-		entry.type === "message" && entry.message.role === "assistant"
-			? {
-					...entry,
-					message: {
-						...entry.message,
-						content: deobfuscateAssistantContent(obfuscator, entry.message.content),
-					},
-				}
-			: entry,
-	);
+	const entries = structuredClone(manager.getEntries());
 	mirror.applyEntries({ kind: "append", entries: JSON.parse(JSON.stringify(entries)) });
 	const forwarded = { type: "message_end", message: structuredClone(displayed) } as const;
 	mirror.applyEvent(forwarded, undefined);

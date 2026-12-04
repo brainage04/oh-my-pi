@@ -211,6 +211,9 @@ describe("discarding a failed turn on a long session", () => {
 		// A metadata child of the failed turn, as a tier change during a retried
 		// turn would be: it must stay on the chain without touching the failed
 		// entry's persisted parent links.
+		const sampling = { temperature: 0.5 };
+		manager.appendSamplingChange(sampling);
+		const samplingId = manager.getEntries().at(-1)?.id;
 		const tierId = manager.appendServiceTierChange(null);
 		await manager.flush();
 		const parentId = branchToParentOf(failedId);
@@ -232,6 +235,16 @@ describe("discarding a failed turn on a long session", () => {
 			// The original entries stay in the journal, off the branch.
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: failedId }));
 			expect(reloaded.getEntries()).toContainEqual(expect.objectContaining({ id: tierId }));
+			expect(reloaded.getSamplingOverrides()).toEqual(sampling);
+			expect(reloaded.getEntries().find(entry => entry.id === samplingId)).toMatchObject({
+				type: "sampling_change",
+				activeLeafId: failedId,
+			});
+			expect(reloaded.getEntries().filter(entry => entry.type === "sampling_change").at(-1)).toMatchObject({
+				activeLeafId: parentId,
+				parentId,
+				sampling,
+			});
 		} finally {
 			await reloaded.close();
 		}
