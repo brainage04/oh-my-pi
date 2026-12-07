@@ -513,7 +513,8 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 					`${counts.length ? "edited" : "Edited"} ${summary.edits.toLocaleString("en-US")} file${summary.edits === 1 ? "" : "s"}`,
 				);
 			return {
-				head: { title: `${counts.join(", ")} in`, target: cleanText(displayPath(raw)), targetKind: "path" },
+				head: { title: `${counts.join(", ")}${raw ? ` in ${cleanText(displayPath(raw))}` : ""}` },
+				term: { look: "default", args: undefined },
 			};
 		}
 		const card = urlCard(raw, result.details);

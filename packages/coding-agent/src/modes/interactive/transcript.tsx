@@ -643,10 +643,6 @@ export class TranscriptPresenter {
 		};
 	}
 
-	/**
-	 * Mount changed files as settled edit/write cards, collapsing bash bursts into a summary.
-	 * `at` dates them (a replayed result's time; default now).
-	 */
 	presentFileChanges(toolCallId: string, toolName: string, details: unknown, at?: number): void {
 		const { viewSession } = this.#host;
 		for (const change of fileChangeCalls(toolCallId, toolName, details)) {

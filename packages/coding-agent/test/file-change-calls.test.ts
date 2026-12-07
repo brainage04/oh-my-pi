@@ -78,9 +78,7 @@ it("renders the burst as one count-and-directory summary without a file body", (
 		call?.args,
 	);
 	expect(view?.head).toEqual({
-		title: "Wrote 1,240 files, edited 2 files in",
-		target: "/workspace/checkout",
-		targetKind: "path",
+		title: "Wrote 1,240 files, edited 2 files in /workspace/checkout",
 	});
 	expect(view?.body).toBeUndefined();
 });
@@ -96,7 +94,7 @@ it.each([
 		{ expanded: false, isPartial: false, argsComplete: true, executionStarted: true },
 		{ path: "/workspace/checkout" },
 	);
-	expect(view?.head?.title).toBe(title);
+	expect(view?.head?.title).toBe(`${title} /workspace/checkout`);
 });
 
 it("paints one visible terminal summary with both counts and the directory", () => {

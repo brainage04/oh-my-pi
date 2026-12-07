@@ -21,7 +21,6 @@ export function fileChangeCalls(
 	const calls: FileChangeCall[] = [];
 	let writes = 0;
 	let edits = 0;
-	let directory: string | undefined;
 	for (let index = 0; index < details.changes.length; index++) {
 		const change: unknown = details.changes[index];
 		if (!isRecord(change) || (change.tool !== "edit" && change.tool !== "write") || !isRecord(change.args)) continue;
@@ -29,17 +28,6 @@ export function fileChangeCalls(
 			if (typeof change.args.path !== "string") continue;
 			if (change.tool === "write") writes++;
 			else edits++;
-			const parent = paths.dirname(change.args.path);
-			directory ??= parent;
-			while (true) {
-				const relative = paths.relative(directory, parent);
-				if (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative)) break;
-				const ancestor = paths.dirname(directory);
-				if (ancestor === directory) {
-					throw new Error("Cannot summarize bash file changes across filesystem roots");
-				}
-				directory = ancestor;
-			}
 			if (writes + edits > BASH_FILE_CHANGE_ROW_LIMIT) continue;
 		}
 		calls.push({
@@ -50,11 +38,32 @@ export function fileChangeCalls(
 		});
 	}
 	if (writes + edits > BASH_FILE_CHANGE_ROW_LIMIT) {
+		let directory: string | undefined;
+		directories: for (const change of details.changes) {
+			if (
+				!isRecord(change) ||
+				(change.tool !== "edit" && change.tool !== "write") ||
+				!isRecord(change.args) ||
+				typeof change.args.path !== "string"
+			) continue;
+			const parent = paths.dirname(change.args.path);
+			directory ??= parent;
+			while (true) {
+				const relative = paths.relative(directory, parent);
+				if (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative)) break;
+				const ancestor = paths.dirname(directory);
+				if (ancestor === directory) {
+					directory = undefined;
+					break directories;
+				}
+				directory = ancestor;
+			}
+		}
 		return [
 			{
 				id: `${toolCallId}:change:summary`,
 				name: "write",
-				args: { path: directory },
+				args: directory === undefined ? {} : { path: directory },
 				result: { content: [], details: { fileChangeSummary: { writes, edits } }, isError: false },
 			},
 		];
