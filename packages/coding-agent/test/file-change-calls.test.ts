@@ -6,7 +6,7 @@ const changes = [
 	{ tool: "write", args: { path: "/workspace/checkout/one.ts" }, inner: { bytes: 12 } },
 	{ tool: "write", args: { path: "/workspace/checkout/two.ts" }, inner: { bytes: 24 } },
 	{ tool: "edit", args: { path: "/workspace/checkout/three.ts" }, inner: { diff: "-before\n+after" } },
-];
+] as const;
 
 it("keeps individual bash rows for up to five changed files", () => {
 	const fewChanges = [...changes, changes[0], changes[1]];
