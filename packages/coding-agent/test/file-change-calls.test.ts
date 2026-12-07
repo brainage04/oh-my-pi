@@ -79,3 +79,17 @@ it("renders the burst as one count-and-directory summary without a file body", (
 	});
 	expect(view?.body).toBeUndefined();
 });
+
+it.each([
+	[{ writes: 6, edits: 0 }, "Wrote 6 files in"],
+	[{ writes: 0, edits: 6 }, "Edited 6 files in"],
+	[{ writes: 1, edits: 5 }, "Wrote 1 file, edited 5 files in"],
+	[{ writes: 5, edits: 1 }, "Wrote 5 files, edited 1 file in"],
+] as const)("renders only the changed operation counts for %j", (fileChangeSummary, title) => {
+	const view = writePresenter.result?.(
+		{ content: [], details: { fileChangeSummary } },
+		{ expanded: false, isPartial: false, argsComplete: true, executionStarted: true },
+		{ path: "/workspace/checkout" },
+	);
+	expect(view?.head?.title).toBe(title);
+});

@@ -52,6 +52,7 @@ export interface WriteDetails {
 	readonly diagnostics?: FileDiagnostics;
 	readonly madeExecutable?: boolean;
 	readonly resolvedPath?: string;
+	readonly fileChangeSummary?: { readonly writes: number; readonly edits: number };
 	readonly message?: {
 		readonly to?: string;
 		/** Session title of a recipient in another omp instance, shown in place of its pid `to`. */
@@ -502,6 +503,19 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 	},
 	result(result, state, args) {
 		const raw = rawPathOf(args);
+		const summary = result.details?.fileChangeSummary;
+		if (summary) {
+			const counts: string[] = [];
+			if (summary.writes > 0)
+				counts.push(`Wrote ${summary.writes.toLocaleString("en-US")} file${summary.writes === 1 ? "" : "s"}`);
+			if (summary.edits > 0)
+				counts.push(
+					`${counts.length ? "edited" : "Edited"} ${summary.edits.toLocaleString("en-US")} file${summary.edits === 1 ? "" : "s"}`,
+				);
+			return {
+				head: { title: `${counts.join(", ")} in`, target: cleanText(displayPath(raw)), targetKind: "path" },
+			};
+		}
 		const card = urlCard(raw, result.details);
 		if (card) return cardView(card, raw, args, result);
 		const content = contentOf(args);

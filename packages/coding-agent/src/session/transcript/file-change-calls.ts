@@ -1,8 +1,9 @@
+import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
 
-/** One changed file drawn as a call: the card's id, the tool, its args and its settled result. */
+export const BASH_FILE_CHANGE_ROW_LIMIT = 5;
+
 export interface FileChangeCall {
-	/** `<call id>:change:<n>`: unique per transcript, stable across rebuilds. */
 	readonly id: string;
 	readonly name: "edit" | "write";
 	readonly args: Record<string, unknown>;
@@ -11,16 +12,47 @@ export interface FileChangeCall {
 
 /** The files the settled `toolName` call `toolCallId` changed, from its result's `details`, in order; none for other tools. */
 export function fileChangeCalls(toolCallId: string, toolName: string, details: unknown): FileChangeCall[] {
-	if (toolName !== "eval" || !isRecord(details) || !Array.isArray(details.changes)) return [];
+	if ((toolName !== "bash" && toolName !== "eval") || !isRecord(details) || !Array.isArray(details.changes)) return [];
 	const calls: FileChangeCall[] = [];
-	details.changes.forEach((change: unknown, index: number) => {
-		if (!isRecord(change) || (change.tool !== "edit" && change.tool !== "write") || !isRecord(change.args)) return;
+	let writes = 0;
+	let edits = 0;
+	let directory: string | undefined;
+	for (let index = 0; index < details.changes.length; index++) {
+		const change: unknown = details.changes[index];
+		if (!isRecord(change) || (change.tool !== "edit" && change.tool !== "write") || !isRecord(change.args)) continue;
+		if (toolName === "bash") {
+			if (typeof change.args.path !== "string") continue;
+			if (change.tool === "write") writes++;
+			else edits++;
+			const parent = path.dirname(change.args.path);
+			directory ??= parent;
+			while (true) {
+				const relative = path.relative(directory, parent);
+				if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) break;
+				const ancestor = path.dirname(directory);
+				if (ancestor === directory) {
+					throw new Error("Cannot summarize bash file changes across filesystem roots");
+				}
+				directory = ancestor;
+			}
+			if (writes + edits > BASH_FILE_CHANGE_ROW_LIMIT) continue;
+		}
 		calls.push({
 			id: `${toolCallId}:change:${index}`,
 			name: change.tool,
 			args: change.args,
 			result: { content: [], details: change.inner, isError: false },
 		});
-	});
+	}
+	if (writes + edits > BASH_FILE_CHANGE_ROW_LIMIT) {
+		return [
+			{
+				id: `${toolCallId}:change:summary`,
+				name: "write",
+				args: { path: directory },
+				result: { content: [], details: { fileChangeSummary: { writes, edits } }, isError: false },
+			},
+		];
+	}
 	return calls;
 }
