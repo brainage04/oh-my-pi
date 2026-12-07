@@ -644,10 +644,8 @@ export class TranscriptPresenter {
 	}
 
 	/**
-	 * Mount the files a settled `toolName` call changed outside the edit tools (`details.changes`:
-	 * `sed -i` in a bash run, the Python an eval cell ran), each as the settled card of the edit or
-	 * write call that would have made the change, after what the transcript holds. `at` dates them
-	 * (a replayed result's time; default now).
+	 * Mount an eval cell's changed files as settled edit or write cards.
+	 * `at` dates them (a replayed result's time; default now).
 	 */
 	presentFileChanges(toolCallId: string, toolName: string, details: unknown, at?: number): void {
 		const { viewSession } = this.#host;
