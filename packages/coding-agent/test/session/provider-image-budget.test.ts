@@ -927,7 +927,8 @@ describe("provider context image budgets", () => {
 		const sixth = toolResult(6, [text("Read shot-5.png"), image("PNG_5")], { toolCallId: "agy_5", toolName: "read" });
 
 		const clamped = clampProviderContextImages(ctx([...messages, sixth]), agyModel);
-		expect(imageData(clamped)).toEqual(["PNG_1", "PNG_2", "PNG_3", "PNG_4", "PNG_5"]);
+		// One image over the budget of 5 evicts a whole step (2 images), not just the excess.
+		expect(imageData(clamped)).toEqual(["PNG_2", "PNG_3", "PNG_4", "PNG_5"]);
 		expect(planTurn(clamped.messages, ledger)).toEqual({
 			kind: "resume",
 			toolResult: sixth,
