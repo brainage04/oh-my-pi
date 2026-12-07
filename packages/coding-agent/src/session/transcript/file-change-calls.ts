@@ -11,7 +11,12 @@ export interface FileChangeCall {
 }
 
 /** The files the settled `toolName` call `toolCallId` changed, from its result's `details`, in order; none for other tools. */
-export function fileChangeCalls(toolCallId: string, toolName: string, details: unknown): FileChangeCall[] {
+export function fileChangeCalls(
+	toolCallId: string,
+	toolName: string,
+	details: unknown,
+	paths: typeof path = path,
+): FileChangeCall[] {
 	if ((toolName !== "bash" && toolName !== "eval") || !isRecord(details) || !Array.isArray(details.changes)) return [];
 	const calls: FileChangeCall[] = [];
 	let writes = 0;
@@ -24,12 +29,12 @@ export function fileChangeCalls(toolCallId: string, toolName: string, details: u
 			if (typeof change.args.path !== "string") continue;
 			if (change.tool === "write") writes++;
 			else edits++;
-			const parent = path.dirname(change.args.path);
+			const parent = paths.dirname(change.args.path);
 			directory ??= parent;
 			while (true) {
-				const relative = path.relative(directory, parent);
-				if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) break;
-				const ancestor = path.dirname(directory);
+				const relative = paths.relative(directory, parent);
+				if (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative)) break;
+				const ancestor = paths.dirname(directory);
 				if (ancestor === directory) {
 					throw new Error("Cannot summarize bash file changes across filesystem roots");
 				}

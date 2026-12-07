@@ -1,6 +1,11 @@
 import { expect, it } from "bun:test";
+import * as path from "node:path";
+import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { fileChangeCalls } from "../src/session/transcript/file-change-calls";
 import { writePresenter } from "../src/ui/tools/write";
+import { ToolCall } from "../src/ui/transcript/tool-block";
+import { plainToolRows } from "./ui/tools/screens";
 
 const changes = [
 	{ tool: "write", args: { path: "/workspace/checkout/one.ts" }, inner: { bytes: 12 } },
@@ -92,4 +97,40 @@ it.each([
 		{ path: "/workspace/checkout" },
 	);
 	expect(view?.head?.title).toBe(title);
+});
+
+it("paints one visible terminal summary with both counts and the directory", () => {
+	const change = fileChangeCalls("checkout", "bash", { changes: [...changes, ...changes] })[0];
+	if (!change) throw new Error("Expected a burst summary");
+	const call = new ToolCall({ id: change.id, name: change.name, presenter: writePresenter, args: change.args });
+	call.setExecutionStarted();
+	call.updateResult(change.result, false);
+	const rows = plainToolRows(call, staticEnvironment(loadThemeSync("dark")), 160).filter(row => row.trim());
+	expect(rows).toHaveLength(1);
+	expect(rows[0]).toContain("Wrote 4 files, edited 2 files in /workspace/checkout");
+});
+
+it("keeps individual Windows changes across drives below the burst threshold", () => {
+	const driveChanges = [
+		{ tool: "write", args: { path: "C:\\work\\one.ts" } },
+		{ tool: "write", args: { path: "D:\\work\\two.ts" } },
+	];
+	expect(fileChangeCalls("small", "bash", { changes: driveChanges }, path.win32).map(call => call.args.path)).toEqual(
+		driveChanges.map(change => change.args.path),
+	);
+});
+
+it("summarizes a Windows burst across drives without claiming a common directory", () => {
+	const driveChanges = Array.from({ length: 6 }, (_, index) => ({
+		tool: "write",
+		args: { path: `${index % 2 ? "D" : "C"}:\\work\\file-${index}.ts` },
+	}));
+	expect(fileChangeCalls("checkout", "bash", { changes: driveChanges }, path.win32)).toEqual([
+		{
+			id: "checkout:change:summary",
+			name: "write",
+			args: {},
+			result: { content: [], details: { fileChangeSummary: { writes: 6, edits: 0 } }, isError: false },
+		},
+	]);
 });
