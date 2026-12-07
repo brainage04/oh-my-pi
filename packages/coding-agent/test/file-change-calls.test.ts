@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
 import { fileChangeCalls } from "../src/session/transcript/file-change-calls";
+import { writePresenter } from "../src/ui/tools/write";
 
 const changes = [
 	{ tool: "write", args: { path: "/workspace/checkout/one.ts" }, inner: { bytes: 12 } },
@@ -7,8 +8,47 @@ const changes = [
 	{ tool: "edit", args: { path: "/workspace/checkout/three.ts" }, inner: { diff: "-before\n+after" } },
 ];
 
-it("does not turn bash filesystem changes into extra transcript tool rows", () => {
-	expect(fileChangeCalls("checkout", "bash", { changes })).toEqual([]);
+it("keeps individual bash rows for up to five changed files", () => {
+	const fewChanges = [...changes, changes[0], changes[1]];
+	expect(fileChangeCalls("small", "bash", { changes: fewChanges })).toEqual(
+		fewChanges.map((change, index) => ({
+			id: `small:change:${index}`,
+			name: change.tool,
+			args: change.args,
+			result: { content: [], details: change.inner, isError: false },
+		})),
+	);
+});
+
+it("collapses a mixed bash burst into one row with separate write and edit counts", () => {
+	const burst = [...changes, ...changes];
+	expect(fileChangeCalls("checkout", "bash", { changes: burst })).toEqual([
+		{
+			id: "checkout:change:summary",
+			name: "write",
+			args: { path: "/workspace/checkout" },
+			result: {
+				content: [],
+				details: { fileChangeSummary: { writes: 4, edits: 2 } },
+				isError: false,
+			},
+		},
+	]);
+});
+
+it("finds the common directory across nested sibling paths without confusing shared prefixes", () => {
+	const burst = Array.from({ length: 6 }, (_, index) => ({
+		tool: "write",
+		args: { path: `/workspace/checkout${index % 2 ? "-other" : ""}/nested/file-${index}.ts` },
+	}));
+	expect(fileChangeCalls("checkout", "bash", { changes: burst })[0]?.args).toEqual({ path: "/workspace" });
+});
+
+it("does not collapse an eval burst", () => {
+	const burst = [...changes, ...changes];
+	expect(fileChangeCalls("cell", "eval", { changes: burst }).map(call => call.args.path)).toEqual(
+		burst.map(change => change.args.path),
+	);
 });
 
 it("keeps eval file changes as settled write and edit rows", () => {
@@ -20,4 +60,22 @@ it("keeps eval file changes as settled write and edit rows", () => {
 			result: { content: [], details: change.inner, isError: false },
 		})),
 	);
+});
+
+it("renders the burst as one count-and-directory summary without a file body", () => {
+	const call = fileChangeCalls("checkout", "bash", { changes: [...changes, ...changes] })[0];
+	const view = writePresenter.result?.(
+		{
+			content: [],
+			details: { fileChangeSummary: { writes: 1240, edits: 2 } },
+		},
+		{ expanded: false, isPartial: false, argsComplete: true, executionStarted: true },
+		call?.args,
+	);
+	expect(view?.head).toEqual({
+		title: "Wrote 1,240 files, edited 2 files in",
+		target: "/workspace/checkout",
+		targetKind: "path",
+	});
+	expect(view?.body).toBeUndefined();
 });
