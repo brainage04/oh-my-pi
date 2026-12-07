@@ -385,7 +385,7 @@ describe("openai-completions compatibility", () => {
 		it("sends reasoning_effort:max for the real Z.AI max tier and enables tool streaming", async () => {
 			const payload = await capturePayload(zaiGlm52, withRead, { reasoning: "max", maxTokens: 65_536 });
 			expectFields(payload, {
-				thinking: { type: "enabled" },
+				thinking: { type: "enabled", clear_thinking: false },
 				reasoning_effort: "max",
 				tool_stream: true,
 				max_tokens: 65_536,
@@ -402,7 +402,7 @@ describe("openai-completions compatibility", () => {
 			});
 			const payload = await capturePayload(glm54, withRead, { reasoning: "max", maxTokens: 200_000 });
 			expectFields(payload, {
-				thinking: { type: "enabled" },
+				thinking: { type: "enabled", clear_thinking: false },
 				reasoning_effort: "max",
 				tool_stream: true,
 				max_tokens: 131_072,
