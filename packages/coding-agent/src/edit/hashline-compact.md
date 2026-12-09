@@ -7,7 +7,7 @@ PUT 3.=3:
 +replacement
 *** End Patch
 ```
-`TAG`: exact 4-hex snapshot copied verbatim with `[PATH#TAG]` from tool output (never guess `#0000` or shorten `PATH`). `N,M`: original line numbers. Combine all hunks for a file into one patch section.
+`TAG`: exact 4-hex snapshot copied verbatim with `[PATH#TAG]` from tool output (never guess `#0000` or shorten `PATH`). `N,M`: original line numbers. Repeat `[PATH#TAG]` once per file and combine all hunks for a file into one patch section.
 
 Ops:
 - `PUT N.=M:` replaces inclusive N–M with `+` body; `PUT N*:` replaces the syntax block at N.

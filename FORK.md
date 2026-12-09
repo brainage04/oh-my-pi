@@ -21,5 +21,5 @@ A fork of [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) that carries a
 - A URL read moves on to the next user agent when one gets no response headers within 5 seconds, instead of waiting out the whole timeout (www.minecraft.net never answers `curl/8.0` or TextBot). The last user agent keeps the full timeout.
 - Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
 - HTML exports embed the viewer generated with this fork.
-- Mutating `todo` calls return only open items and phase counts instead of repeating the full completed checklist. `op: "view"` keeps the full breakdown.
-- Hashline edit prompt tells models to copy `[PATH#TAG]` verbatim and batch all hunks for a file into one patch section.
+- Mutating `todo` calls return open items, overall progress, and the active phase's count instead of repeating the full per-phase checklist. `op: "view"` keeps the full breakdown.
+- Both full and compact hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine all hunks for a file into one patch section.

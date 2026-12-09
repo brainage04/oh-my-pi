@@ -194,15 +194,20 @@ export function editDescriptionCompact(mode: EditMode): string | undefined {
  * modes that have none — keep the full prompt; both renderings preserve every
  * operation and invariant.
  */
+const HASHLINE_FULL_PROMPT_GUIDANCE =
+	"\nCopy `[PATH#TAG]` verbatim from tool output (never guess `#0000` or shorten `PATH`), and combine all hunks for a file into one patch section.";
+
 export function resolveEditToolDescription(
 	mode: EditMode,
 	model: Pick<Model, "editPromptVariant"> | undefined,
 ): string {
-	const source =
-		model?.editPromptVariant === "compact"
-			? (editDescriptionCompact(mode) ?? editDescription(mode))
-			: editDescription(mode);
-	return prompt.render(source);
+	const useCompact = model?.editPromptVariant === "compact";
+	const source = useCompact ? (editDescriptionCompact(mode) ?? editDescription(mode)) : editDescription(mode);
+	const rendered = prompt.render(source);
+	if (mode === "hashline" && !useCompact) {
+		return `${rendered}${HASHLINE_FULL_PROMPT_GUIDANCE}`;
+	}
+	return rendered;
 }
 
 /** Builds the LSP writethrough from the current `lsp.*` settings; called per write so changes apply immediately. */
