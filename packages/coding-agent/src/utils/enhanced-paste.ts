@@ -154,6 +154,9 @@ export class EnhancedPasteController {
 	#nextReadId = 1;
 	#readTimer: ReturnType<typeof setTimeout> | undefined;
 	#incomingTimer: ReturnType<typeof setTimeout> | undefined;
+	#deliveryTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Ends the wait of `#settleWithin` early. */
+	#releaseDelivery: (() => void) | undefined;
 	#handlers: EnhancedPasteHandlers;
 	#readTimeoutMs: number;
 	#deliveryTimeoutMs: number;
@@ -177,6 +180,8 @@ export class EnhancedPasteController {
 	#abandon(): void {
 		this.#endRead();
 		this.#state = undefined;
+		clearTimeout(this.#deliveryTimer);
+		this.#releaseDelivery?.();
 		this.#dropIncoming();
 		this.#queued.length = 0;
 	}
@@ -270,7 +275,10 @@ export class EnhancedPasteController {
 			pw,
 			loc: loc === "primary" ? loc : undefined,
 		};
-		if (this.#state?.phase === "reading" && !pw) return;
+		if (this.#state?.phase === "reading" && !pw) {
+			this.#restartReadTimer(this.#state);
+			return;
+		}
 		if (this.#state?.phase === "reading" || this.#state?.phase === "delivering") {
 			this.#startIncoming(listing);
 			return;
@@ -342,7 +350,7 @@ export class EnhancedPasteController {
 		try {
 			// Awaited only when a handler is async, so the next waiting paste starts at once otherwise.
 			const pending = this.#deliver(state);
-			if (pending) await this.#settleWithin(pending);
+			if (pending) await this.#settleWithin(pending, delivering);
 		} finally {
 			// A disable() while delivering has already dropped the state and the queue.
 			if (this.#state === delivering) {
@@ -353,19 +361,20 @@ export class EnhancedPasteController {
 	}
 
 	/** Wait for a handler, but no longer than the delivery timeout: a handler that never settles must not hold the queue. */
-	async #settleWithin(pending: Promise<void>): Promise<void> {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const timedOut = new Promise<void>(resolve => {
-			timer = setTimeout(() => {
-				this.#handlers.showStatus("Paste handler timed out");
+	async #settleWithin(pending: Promise<void>, delivering: PasteDeliveringState): Promise<void> {
+		const released = new Promise<void>(resolve => {
+			this.#releaseDelivery = resolve;
+			this.#deliveryTimer = setTimeout(() => {
+				if (this.#state === delivering) this.#handlers.showStatus("Paste handler timed out");
 				resolve();
 			}, this.#deliveryTimeoutMs);
-			timer.unref?.();
+			this.#deliveryTimer.unref?.();
 		});
 		try {
-			await Promise.race([pending, timedOut]);
+			await Promise.race([pending, released]);
 		} finally {
-			clearTimeout(timer);
+			clearTimeout(this.#deliveryTimer);
+			this.#releaseDelivery = undefined;
 		}
 	}
 

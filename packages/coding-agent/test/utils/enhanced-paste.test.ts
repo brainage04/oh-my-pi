@@ -230,6 +230,17 @@ describe("EnhancedPasteController", () => {
 			expect(writes.at(-1)).toBe(readFor("omp-2", "pw2"));
 		});
 
+		it("shows no timeout for a handler that was dropped by disable", async () => {
+			const htmlGate = new Promise<void>(() => {});
+			const { controller, pasted, exchange, reply } = harness({ acceptsHtml: true, htmlGate, deliveryTimeoutMs: 10 });
+			const htmlMime = b64("text/html");
+			exchange(":pw=pw1", [[htmlMime]]);
+			reply("omp-1", [[htmlMime, b64("<b>x</b>")]]);
+			controller.disable();
+			await Bun.sleep(40);
+			expect(pasted).toEqual(["html:<b>x</b>"]);
+		});
+
 		it("shows no failure for a stray error while nothing is being read", () => {
 			const { controller, pasted } = harness();
 			controller.handleInput(packet("type=read:status=EPERM"));
