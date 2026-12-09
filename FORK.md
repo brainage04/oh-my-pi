@@ -21,3 +21,5 @@ A fork of [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) that carries a
 - Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
 - HTML exports embed the viewer generated with this fork.
 - A paste event that arrives while an earlier paste is being read waits its turn instead of ending that read (upstream PR [#22341](https://github.com/can1357/oh-my-pi/pull/22341)).
+- Mutating `todo` calls return open items, overall progress, and the active phase's count instead of repeating the full per-phase checklist. `op: "view"` keeps the full breakdown.
+- Both full and compact hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine all hunks for a file into one patch section.

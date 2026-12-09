@@ -12,11 +12,15 @@ describe("resolveEditToolDescription", () => {
 		expect(compact).toContain("CUT N.=M");
 		expect(compact).toContain("`REM`");
 		expect(compact).toContain("MV DEST");
+		expect(compact).toContain("Repeat `[PATH#TAG]` once per file");
+		expect(compact).toContain("combine all hunks for a file into one patch section");
 	});
 
 	test("keeps the full prompt for models without the compact policy", () => {
 		const full = resolveEditToolDescription("hashline", undefined);
-		expect(full).toBe(editDescription("hashline").trimEnd());
+		expect(full).toStartWith(editDescription("hashline").trimEnd());
+		expect(full).toContain("never guess `#0000`");
+		expect(full).toContain("combine all hunks for a file into one patch section");
 		expect(resolveEditToolDescription("hashline", { editPromptVariant: "full" })).toBe(full);
 	});
 
