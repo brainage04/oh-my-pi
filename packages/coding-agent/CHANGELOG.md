@@ -141,6 +141,7 @@
 - ACP sessions now pick up rule and context-file edits made while `omp acp` runs; each `session/new`, `session/load` and `session/fork` reads them from disk ([#22627](https://github.com/can1357/oh-my-pi/pull/22627) by [@nick-maderight](https://github.com/nick-maderight))
 - A session no longer keeps running after the `yield` that completes a workpool batch: it ends the run, as the task executor already did ([#22554](https://github.com/can1357/oh-my-pi/pull/22554) by [@Dangerboi](https://github.com/Dangerboi))
 - In `/btw` questions and follow-ups, you can see pasted images instead of raw attachment tags and local file paths ([#22724](https://github.com/can1357/oh-my-pi/pull/22724) by [@wolfiesch](https://github.com/wolfiesch))
+- Fixed idle prompt-cache warming letting every 1-hour cache entry expire once the agent settled: a 1-hour entry is now refreshed for 3 hours after the session's last request (at 54, 108 and 162 minutes), and a 5-minute entry keeps its 30-minute window
 
 ### Removed
 
