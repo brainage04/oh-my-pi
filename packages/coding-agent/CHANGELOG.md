@@ -23,6 +23,7 @@
 - rejected `/fast` and `/ultrafast` commands now fail instead of reporting success to ACP hosts
 - Removed `KEY=value` environment-assignment guessing from pasted secret detection; pasting now flags only known credential patterns, connection-URL passwords, and standalone high-entropy tokens.
 - Tern shows compaction results once, on the token divider. Model switches, speed changes, tool toggles and settings saves no longer repeat what’s on screen. Command output and warnings stay readable in chat.
+- Fixed idle prompt-cache warming letting every 1-hour cache entry expire once the agent settled: a 1-hour entry is now refreshed for 3 hours after the session's last request (at 54, 108 and 162 minutes), and a 5-minute entry keeps its 30-minute window
 
 ### Removed
 
