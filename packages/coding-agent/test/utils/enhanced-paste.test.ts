@@ -241,6 +241,66 @@ describe("EnhancedPasteController", () => {
 			expect(pasted).toEqual(["html:<b>x</b>"]);
 		});
 
+		it("keeps its own timeout when the delivery before it was dropped by disable", async () => {
+			const htmlGate = new Promise<void>(() => {});
+			const { controller, writes, pasted, exchange, reply } = harness({
+				acceptsHtml: true,
+				htmlGate,
+				deliveryTimeoutMs: 20,
+			});
+			const htmlMime = b64("text/html");
+			exchange(":pw=pw1", [[htmlMime]]);
+			reply("omp-1", [[htmlMime, b64("one")]]);
+			controller.disable();
+			exchange(":pw=pw2", [[htmlMime]]);
+			reply("omp-2", [[htmlMime, b64("two")]]);
+			exchange(":pw=pw3", [[textMime]]);
+			expect(writes.filter(w => w.includes("type=read"))).toHaveLength(2);
+			while (writes.filter(w => w.includes("type=read")).length < 3) await Bun.sleep(2);
+			expect(pasted).toEqual(["html:one", "html:two", "status:Paste handler timed out"]);
+		});
+
+		it("leaves no timer running when the handler itself calls disable", () => {
+			const armed = new Set<unknown>();
+			const realSet = globalThis.setTimeout;
+			const realClear = globalThis.clearTimeout;
+			globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+				const timer = realSet(...args);
+				armed.add(timer);
+				return timer;
+			}) as typeof setTimeout;
+			globalThis.clearTimeout = ((timer?: Parameters<typeof clearTimeout>[0]) => {
+				armed.delete(timer);
+				return realClear(timer);
+			}) as typeof clearTimeout;
+			try {
+				let controller!: EnhancedPasteController;
+				controller = new EnhancedPasteController({
+					write: () => {},
+					pasteText: () => {},
+					pasteImage: () => {},
+					acceptsHtml: () => true,
+					pasteHtml: () => {
+						controller.disable();
+						return new Promise<void>(() => {});
+					},
+					showStatus: () => {},
+					pasteNative: () => false,
+				});
+				const htmlMime = b64("text/html");
+				controller.handleInput(packet("type=read:status=OK:pw=pw1"));
+				controller.handleInput(packet(`type=read:status=DATA:mime=${htmlMime}`));
+				controller.handleInput(packet("type=read:status=DONE"));
+				controller.handleInput(packet("type=read:status=OK:id=omp-1"));
+				controller.handleInput(packet(`type=read:status=DATA:id=omp-1:mime=${htmlMime}`, b64("x")));
+				controller.handleInput(packet("type=read:status=DONE:id=omp-1"));
+				expect(armed.size).toBe(0);
+			} finally {
+				globalThis.setTimeout = realSet;
+				globalThis.clearTimeout = realClear;
+			}
+		});
+
 		it("shows no failure for a stray error while nothing is being read", () => {
 			const { controller, pasted } = harness();
 			controller.handleInput(packet("type=read:status=EPERM"));
