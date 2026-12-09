@@ -106,6 +106,29 @@ describe("EnhancedPasteController", () => {
 		expect(pasted).toEqual(["status:Clipboard paste has no supported text or image data"]);
 	});
 
+	// A second paste event (Ctrl+V twice, key repeat, a slow link) lists its types while the first read's
+	// reply is still on the way. The reply has no `pw`; a terminal refuses a read without one with EPERM.
+	it("keeps a second paste's listing from ending the first read, and reads it afterwards", () => {
+		const { controller, writes, pasted, exchange } = harness();
+		const textMime = b64("text/plain");
+		const first = b64("first-pw");
+		const second = b64("second-pw");
+		controller.enable();
+		const readFor = (password: string) => `${OSC}type=read:pw=${password}:name=${PASTE_EVENT}:mime=${textMime}${BEL}`;
+
+		exchange(`:pw=${first}`, [[textMime]]);
+		expect(writes.at(-1)).toBe(readFor(first));
+
+		exchange(`:pw=${second}`, [[textMime]]);
+		exchange("", [[textMime, b64("one")]]);
+		expect(pasted).toEqual(["text:one"]);
+		expect(writes.slice(1)).toEqual([readFor(first), readFor(second)]);
+
+		exchange("", [[textMime, b64("two")]]);
+		expect(pasted).toEqual(["text:one", "text:two"]);
+		expect(writes.slice(1)).toEqual([readFor(first), readFor(second)]);
+	});
+
 	// Kitty bundles the MIME types into one DATA packet whose `mime` is a literal `.` and whose
 	// payload is a whitespace-separated list.
 	it("decodes Kitty's dot-listing DATA payload to discover plain-text and request it", () => {
