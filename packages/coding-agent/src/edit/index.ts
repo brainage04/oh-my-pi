@@ -67,6 +67,7 @@ import { attemptEditAutoRepair, type EditAutoRepairOutcome } from "./auto-repair
 import { type AppliedEditSnapshot, createEditBlackboxRecorder } from "./blackbox";
 import { createCheckoutNotice } from "./checkout-notice";
 import hashlineCompactPrompt from "./hashline-compact.md" with { type: "text" };
+import hashlineFullPrompt from "./hashline-full.md" with { type: "text" };
 import { MAGIC_EDIT_GRAMMAR, magicEditPaths, runMagicEdit } from "./magic";
 import magicEditDescription from "../prompts/tools/magic-edit.md" with { type: "text" };
 import { getLspBatchRequest } from "../lsp/batch";
@@ -198,11 +199,13 @@ export function resolveEditToolDescription(
 	mode: EditMode,
 	model: Pick<Model, "editPromptVariant"> | undefined,
 ): string {
-	const source =
-		model?.editPromptVariant === "compact"
-			? (editDescriptionCompact(mode) ?? editDescription(mode))
-			: editDescription(mode);
-	return prompt.render(source);
+	const useCompact = model?.editPromptVariant === "compact";
+	const source = useCompact ? (editDescriptionCompact(mode) ?? editDescription(mode)) : editDescription(mode);
+	const rendered = prompt.render(source);
+	if (mode === "hashline" && !useCompact) {
+		return prompt.render(hashlineFullPrompt, { base: rendered });
+	}
+	return rendered;
 }
 
 /** Builds the LSP writethrough from the current `lsp.*` settings; called per write so changes apply immediately. */

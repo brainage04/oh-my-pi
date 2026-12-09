@@ -14,6 +14,7 @@
 - Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
 - HTML exports embed the viewer generated with this fork.
 - A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
+- Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
 
 ## [19.4.10] - 2026-12-09
 
