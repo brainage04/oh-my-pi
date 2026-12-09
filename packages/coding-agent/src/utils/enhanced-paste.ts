@@ -114,6 +114,14 @@ function choosePasteMime(
 
 export class EnhancedPasteController {
 	#state: PasteState | undefined;
+	/**
+	 * Paste events that arrive while a read is in flight. A read's reply has no `pw`; a paste event's
+	 * OK always does, so the two cannot be taken for each other. Listings that are done wait in `#queued`
+	 * and are read one after another once the read in flight has finished.
+	 */
+	#incoming: PasteListingState | undefined;
+	#inIncoming = false;
+	#queued: PasteListingState[] = [];
 	#handlers: EnhancedPasteHandlers;
 
 	constructor(handlers: EnhancedPasteHandlers) {
@@ -129,10 +137,13 @@ export class EnhancedPasteController {
 		this.#abandon();
 	}
 
-	/** Drop the paste in progress; an image already handed over gets none. */
+	/** Drop the paste in progress and every paste waiting; an image already handed over gets none. */
 	#abandon(): void {
 		if (this.#state?.phase === "reading") this.#state.image?.resolve(null);
 		this.#state = undefined;
+		this.#incoming = undefined;
+		this.#inIncoming = false;
+		this.#queued.length = 0;
 	}
 
 	handleInput(data: string): boolean {
@@ -166,18 +177,26 @@ export class EnhancedPasteController {
 	}
 
 	#handleOk(packet: Osc5522Packet): void {
-		if (this.#state?.phase === "reading") return;
 		const loc = packet.metadata.get("loc");
-		this.#state = {
+		const pw = packet.metadata.get("pw");
+		const listing: PasteListingState = {
 			phase: "listing",
 			mimes: [],
-			pw: packet.metadata.get("pw"),
+			pw,
 			loc: loc === "primary" ? loc : undefined,
 		};
+		if (this.#state?.phase === "reading") {
+			// Without a `pw` this is the reply to the read in flight.
+			this.#inIncoming = pw !== undefined;
+			if (this.#inIncoming) this.#incoming = listing;
+			return;
+		}
+		this.#inIncoming = false;
+		this.#state = listing;
 	}
 
 	#handleData(packet: Osc5522Packet): void {
-		const state = this.#state;
+		const state = this.#inIncoming ? this.#incoming : this.#state;
 		if (!state) return;
 		const encodedMime = packet.metadata.get("mime");
 		if (!encodedMime) return;
@@ -214,6 +233,12 @@ export class EnhancedPasteController {
 	}
 
 	async #handleDone(): Promise<void> {
+		if (this.#inIncoming) {
+			this.#inIncoming = false;
+			if (this.#incoming) this.#queued.push(this.#incoming);
+			this.#incoming = undefined;
+			return;
+		}
 		const state = this.#state;
 		if (!state) return;
 		if (state.phase === "listing") {
@@ -221,6 +246,25 @@ export class EnhancedPasteController {
 			return;
 		}
 		this.#state = undefined;
+		try {
+			// Awaited only when a handler is async, so the next waiting paste starts at once otherwise.
+			const pending = this.#deliver(state);
+			if (pending) await pending;
+		} finally {
+			this.#readQueued();
+		}
+	}
+
+	/** Start the next waiting paste once nothing is in flight. */
+	#readQueued(): void {
+		while (!this.#state) {
+			const next = this.#queued.shift();
+			if (!next) return;
+			this.#finishListing(next);
+		}
+	}
+
+	#deliver(state: PasteReadState): void | Promise<void> {
 		const bytes = Buffer.concat(state.chunks.map(chunk => Buffer.from(chunk, "base64")));
 		if (bytes.byteLength === 0) {
 			state.image?.resolve(null);
@@ -232,12 +276,10 @@ export class EnhancedPasteController {
 			return;
 		}
 		if (state.kind === "html") {
-			await this.#handlers.pasteHtml(bytes.toString("utf8"));
-			return;
+			return this.#handlers.pasteHtml(bytes.toString("utf8"));
 		}
 		if (state.kind === "richText") {
-			await this.#handlers.pasteRichText?.(bytes.toString("utf8"));
-			return;
+			return this.#handlers.pasteRichText?.(bytes.toString("utf8"));
 		}
 		state.image?.resolve({ type: "image", data: bytes.toString("base64"), mimeType: state.mimeType });
 	}
