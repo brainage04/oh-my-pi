@@ -13,6 +13,7 @@ A fork of [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) that carries a
 
 - A discarded turn stays in the session journal instead of rewriting the whole file, and two rewrites requested together publish one journal body.
 - `omp --restore` and `omp --resume` of a session file under a named profile's root activate that profile, and `omp --restore` skips a subagent whose run already delivered its result.
+  - Drop the profile half once the release after upstream v19.4.9 ships: upstream `main` has it (87c59bc383, in no tag yet), and the fork's `profile-bootstrap.ts`, `session-profile.ts` and `dirs.ts` then conflict with upstream's `isSessionPathArg` version, so take upstream's.
 - A session past the provider's image limit drops the oldest images a quarter of the limit at a time, so the prompt cache is not rewritten on every new image.
 - GLM 4.7 and later on Z.ai hosts keep their earlier reasoning in context (`thinking.clear_thinking: false`), and DeepSeek reasoning models behind OpenRouter carry `reasoning_content` on every assistant turn.
 - Idle prompt-cache warming keeps a 1-hour cache entry warm for 3 hours after the last request.
