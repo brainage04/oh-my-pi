@@ -767,12 +767,14 @@ function formatSummary(phases: TodoPhase[], errors: string[], readOnly = false):
 				: "."
 		}`,
 	);
-	for (const phase of phases) {
-		lines.push(`  ${phase.name}:`);
-		for (const task of phase.tasks) {
-			const checkbox = task.status === "completed" ? "[X]" : "[ ]";
-			const tag = task.status === "in_progress" ? " (in progress)" : task.status === "abandoned" ? " (dropped)" : "";
-			lines.push(`    - ${checkbox} ${task.content}${tag}`);
+	if (readOnly) {
+		for (const phase of phases) {
+			lines.push(`  ${phase.name}:`);
+			for (const task of phase.tasks) {
+				const checkbox = task.status === "completed" ? "[X]" : "[ ]";
+				const tag = task.status === "in_progress" ? " (in progress)" : task.status === "abandoned" ? " (dropped)" : "";
+				lines.push(`    - ${checkbox} ${task.content}${tag}`);
+			}
 		}
 	}
 	return lines.join("\n");
