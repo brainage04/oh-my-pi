@@ -15,7 +15,7 @@
 - Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
 - Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
 - HTML exports embed the viewer generated with this fork.
-- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM`. Reads carry an `id` that replies are matched by, give up after ten seconds with `Clipboard paste timed out`, and at most four pastes wait.
+- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM`. Reads carry an `id` that replies are matched by, give up after ten seconds without a reply packet with `Clipboard paste timed out`, and at most four pastes wait. A paste handler that never finishes stops holding the next paste after thirty seconds.
 
 ## [19.4.8] - 2026-12-07
 

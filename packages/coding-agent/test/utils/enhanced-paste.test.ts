@@ -12,7 +12,7 @@ const PASTE_EVENT = b64("Paste event");
 
 /** A controller recording what it writes and pastes; unexpected native/HTML pastes are recorded too. */
 function harness(
-	options: { acceptsHtml?: boolean; nativeAvailable?: boolean; readTimeoutMs?: number; htmlGate?: Promise<void> } = {},
+	options: { acceptsHtml?: boolean; nativeAvailable?: boolean; readTimeoutMs?: number; deliveryTimeoutMs?: number; htmlGate?: Promise<void> } = {},
 ) {
 	const writes: string[] = [];
 	const pasted: string[] = [];
@@ -36,7 +36,7 @@ function harness(
 			return options.nativeAvailable ?? false;
 		},
 		},
-		{ readTimeoutMs: options.readTimeoutMs },
+		{ readTimeoutMs: options.readTimeoutMs, deliveryTimeoutMs: options.deliveryTimeoutMs },
 	);
 	/** Feeds one OK → DATA… → DONE exchange; `head` extends the OK packet's metadata. */
 	const exchange = (head: string, data: Array<[mime: string, payload?: string]>) => {
@@ -187,6 +187,53 @@ describe("EnhancedPasteController", () => {
 			expect(writes).toHaveLength(2);
 			reply("omp-2", [[textMime, b64("two")]]);
 			expect(pasted).toEqual(["status:Clipboard paste timed out", "text:two"]);
+		});
+
+		it("keeps waiting while reply packets keep coming, however long the whole read takes", async () => {
+			const { controller, writes, pasted, exchange } = harness({ readTimeoutMs: 60 });
+			listText(exchange, "pw1");
+			controller.handleInput(packet("type=read:status=OK:id=omp-1"));
+			for (const chunk of ["a", "b", "c", "d", "e"]) {
+				await Bun.sleep(25);
+				controller.handleInput(packet(`type=read:status=DATA:id=omp-1:mime=${textMime}`, b64(chunk)));
+			}
+			controller.handleInput(packet("type=read:status=DONE:id=omp-1"));
+			expect(pasted).toEqual(["text:abcde"]);
+			expect(writes).toHaveLength(1);
+		});
+
+		it("forgets a listing that never got its DONE once the read it waited behind is over", () => {
+			const { controller, writes, pasted, exchange, reply } = harness();
+			listText(exchange, "pw1");
+			controller.handleInput(packet("type=read:status=OK:pw=pw2"));
+			controller.handleInput(packet(`type=read:status=DATA:mime=${textMime}`));
+			reply("omp-1", [[textMime, b64("one")]]);
+			expect(pasted).toEqual(["text:one"]);
+
+			listText(exchange, "pw3");
+			expect(writes.at(-1)).toBe(readFor("omp-2", "pw3"));
+			reply("omp-2", [[textMime, b64("three")]]);
+			expect(pasted).toEqual(["text:one", "text:three"]);
+			expect(writes).toHaveLength(2);
+		});
+
+		it("does not wait for ever on a handler that never finishes", async () => {
+			const htmlGate = new Promise<void>(() => {});
+			const { writes, pasted, exchange, reply } = harness({ acceptsHtml: true, htmlGate, deliveryTimeoutMs: 10 });
+			const htmlMime = b64("text/html");
+			exchange(":pw=pw1", [[htmlMime]]);
+			reply("omp-1", [[htmlMime, b64("<b>x</b>")]]);
+			listText(exchange, "pw2");
+			expect(writes).toHaveLength(1);
+			while (writes.length < 2) await Bun.sleep(2);
+			expect(pasted).toEqual(["html:<b>x</b>", "status:Paste handler timed out"]);
+			expect(writes.at(-1)).toBe(readFor("omp-2", "pw2"));
+		});
+
+		it("shows no failure for a stray error while nothing is being read", () => {
+			const { controller, pasted } = harness();
+			controller.handleInput(packet("type=read:status=EPERM"));
+			expect(pasted).toEqual([]);
 		});
 
 		it("drops the oldest waiting paste once too many wait", () => {
