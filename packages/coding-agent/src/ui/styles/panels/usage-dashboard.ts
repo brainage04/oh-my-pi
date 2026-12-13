@@ -23,6 +23,7 @@ import {
 	CARD_MAX_WINDOWS,
 	cardStatus,
 	type LimitStatus,
+	notReportingTag,
 	type ProviderCard,
 	pressureTone,
 	type UsageDashboardModel,
@@ -147,7 +148,8 @@ function cardsGrid(theme: Theme, model: UsageDashboardModel, inner: number): str
 		const labels = windows.map(rows =>
 			rows.map(row => {
 				const label = theme.fg("muted", sanitizeDisplayLine(row.label));
-				return row.windowTag ? `${label} ${theme.fg("dim", sanitizeDisplayLine(row.windowTag))}` : label;
+				const tagged = row.windowTag ? `${label} ${theme.fg("dim", sanitizeDisplayLine(row.windowTag))}` : label;
+				return row.notReporting.length > 0 ? `${tagged} ${theme.fg("dim", notReportingTag(row))}` : tagged;
 			}),
 		);
 		const labelWidth = Math.max(0, ...labels.flat().map(label => visibleWidth(label)));

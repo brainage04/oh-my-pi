@@ -6,7 +6,7 @@
  * both read {@link UsageDashboardModel}.
  */
 import * as os from "node:os";
-import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@oh-my-pi/pi-ai";
+import { resolveUsedFraction, type UsageLimit, type UsageReport, usageSubscriptionPlan } from "@oh-my-pi/pi-ai";
 import { signal, untrack } from "@oh-my-pi/pi-tui";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
@@ -36,13 +36,15 @@ export type LimitStatus = UsageLimit["status"];
 
 // ─── Provider cards ──────────────────────────────────────────────────────────
 
-/** One quota bucket of a provider: the mean across its accounts. */
+/** One quota bucket of a provider: the plan-size-weighted mean across the accounts that report it. */
 export interface QuotaRow {
 	readonly label: string;
 	/** Short window tag (`5h`, `7d`, `mo`), kept only when sibling rows share the label. */
 	readonly windowTag?: string;
-	/** Mean used fraction (0..1, above 1 = overage); undefined when no account reports one. */
+	/** Plan-weighted mean used fraction (0..1, above 1 = overage); undefined when no account reports one. */
 	readonly fraction: number | undefined;
+	/** Accounts of the provider that report no limit in this bucket (their window reads N/A). */
+	readonly notReporting: readonly string[];
 	readonly status: LimitStatus;
 	/** Countdown of the fullest account's reset, when in the future. */
 	readonly resetMs?: number;
@@ -110,6 +112,27 @@ export function amountText(amount: string | undefined, status: LimitStatus, capi
 	return capitalized ? "No data" : "no data";
 }
 
+/** Multiplier a plan label names (`Max 20x` → 20, `Team 5x` → 5); 1 for `Pro` and labels without one. */
+export function planWeight(report: Pick<UsageReport, "metadata">): number {
+	const multiplier = /(\d+)x\b/i.exec(usageSubscriptionPlan(report) ?? "")?.[1];
+	const weight = multiplier === undefined ? 1 : Number(multiplier);
+	return Number.isFinite(weight) && weight > 0 ? weight : 1;
+}
+
+/** Mean of used fractions weighted by plan size; accounts without a fraction are left out. */
+export function weightedMeanFraction(
+	entries: readonly { readonly fraction: number | undefined; readonly weight: number }[],
+): number | undefined {
+	let total = 0;
+	let weights = 0;
+	for (const { fraction, weight } of entries) {
+		if (fraction === undefined) continue;
+		total += fraction * weight;
+		weights += weight;
+	}
+	return weights > 0 ? total / weights : undefined;
+}
+
 function windowTag(window: NonNullable<UsageLimit["window"]>): string {
 	if (window.durationMs) {
 		const hours = window.durationMs / 3_600_000;
@@ -118,6 +141,16 @@ function windowTag(window: NonNullable<UsageLimit["window"]>): string {
 	}
 	const id = window.id.toLowerCase();
 	return id.length <= 3 ? id : id.slice(0, 1);
+}
+
+/** Short marker for accounts whose window reads N/A: `N/A ×1`. */
+export function notReportingTag(row: Pick<QuotaRow, "notReporting">): string {
+	return `N/A ×${row.notReporting.length}`;
+}
+
+/** Tooltip suffix naming the accounts that report no limit in a bucket. */
+export function notReportingTitle(row: Pick<QuotaRow, "notReporting">): string {
+	return row.notReporting.length > 0 ? ` (N/A: ${row.notReporting.join(", ")})` : "";
 }
 
 /** Spend-to-date (the highest across accounts) or prepaid headroom of limits without a fraction. */
@@ -167,8 +200,8 @@ function resetCreditsOf(reports: readonly UsageReport[], nowMs: number): ResetCr
 }
 
 /**
- * One card per provider: limits grouped into buckets (mean fraction across
- * accounts, the fullest account's reset), declared order with the fullest
+ * One card per provider: limits grouped into buckets (fraction averaged across
+ * accounts weighted by plan size, the fullest account's reset), declared order with the fullest
  * buckets leading; cards ordered fullest first, then by name.
  */
 export function buildProviderCards(
@@ -187,19 +220,28 @@ export function buildProviderCards(
 	const cards: { card: ProviderCard; fullest: number }[] = [];
 	for (const [provider, providerReports] of byProvider) {
 		const missing = unavailable.filter(account => account.provider === provider).map(account => account.label);
-		const buckets = new Map<string, { label: string; limits: UsageLimit[] }>();
-		for (const report of providerReports) {
+		const buckets = new Map<
+			string,
+			{ label: string; limits: UsageLimit[]; weights: number[]; accounts: Set<number> }
+		>();
+		for (const [index, report] of providerReports.entries()) {
 			for (const limit of report.limits) {
 				const label = formatLimitTitle(limit);
 				const key = bucketKey(label, limit);
 				let bucket = buckets.get(key);
-				if (!bucket) buckets.set(key, (bucket = { label, limits: [] }));
+				if (!bucket) buckets.set(key, (bucket = { label, limits: [], weights: [], accounts: new Set() }));
 				bucket.limits.push(limit);
+				bucket.weights.push(planWeight(report));
+				bucket.accounts.add(index);
 			}
 		}
-		const declared = [...buckets.values()].map(({ label, limits }) => {
-			const fractions = limits.map(resolveUsedFraction).filter((value): value is number => value !== undefined);
-			const fraction = fractions.length > 0 ? fractions.reduce((a, b) => a + b, 0) / fractions.length : undefined;
+		const declared = [...buckets.values()].map(({ label, limits, weights, accounts }) => {
+			const fraction = weightedMeanFraction(
+				limits.map((limit, i) => ({ fraction: resolveUsedFraction(limit), weight: weights[i]! })),
+			);
+			const notReporting = providerReports.flatMap((report, index) =>
+				accounts.has(index) ? [] : [accountIdentity(report, index)],
+			);
 			let fullest = limits[0]!;
 			for (const limit of limits) {
 				if ((resolveUsedFraction(limit) ?? -1) > (resolveUsedFraction(fullest) ?? -1)) fullest = limit;
@@ -209,6 +251,7 @@ export function buildProviderCards(
 				label,
 				tag: fullest.window ? windowTag(fullest.window) : undefined,
 				fraction,
+				notReporting,
 				status: aggregateStatus(limits),
 				resetMs: resetsAt !== undefined && resetsAt > nowMs ? resetsAt - nowMs : undefined,
 				amount: fraction === undefined ? absoluteAmount(limits) : undefined,

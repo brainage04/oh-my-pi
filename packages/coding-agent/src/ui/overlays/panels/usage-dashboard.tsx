@@ -43,6 +43,8 @@ import {
 	type LimitStatus,
 	localIso,
 	MONTH_NAMES,
+	notReportingTag,
+	notReportingTitle,
 	type ProviderCard,
 	pressureTone,
 	type QuotaRow,
@@ -275,10 +277,16 @@ function QuotaWindow(props: { readonly model: UsageDashboardModel; readonly row:
 	const { row } = props;
 	const label: TspSpan[] = [{ t: sanitizeDisplayLine(row.label) }];
 	if (row.windowTag) label.push({ s: "dim", t: ` ${sanitizeDisplayLine(row.windowTag)}` });
+	if (row.notReporting.length > 0) label.push({ s: "dim", t: ` ${notReportingTag(row)}` });
 	const reset = row.resetMs === undefined ? undefined : resetLabel(props.model.nowMs, row.resetMs);
 	return (
 		<row key={`w${props.index}`} role="omp.usage.window" gap="md" align="center">
-			<text role="omp.usage.label" spans={label} truncate="end" title={sanitizeDisplayLine(row.label)} />
+			<text
+				role="omp.usage.label"
+				spans={label}
+				truncate="end"
+				title={sanitizeDisplayLine(`${row.label}${notReportingTitle(row)}`)}
+			/>
 			{row.fraction === undefined ? (
 				<text
 					role="omp.usage.amount"
