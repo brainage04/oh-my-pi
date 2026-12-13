@@ -135,6 +135,7 @@ describe("thinking changes and effective cache identity", () => {
 						mode: ctx,
 						shell: ctx.shell,
 						display: {
+							usageItems: signal(new Set()),
 							toolOutputExpanded: signal(false),
 							toolActivity: signal("detailed"),
 							hideThinking: signal(false),
@@ -151,6 +152,7 @@ describe("thinking changes and effective cache identity", () => {
 							readPreview: signal(false),
 						},
 						messages: {
+							audioFile: () => undefined,
 							expanded: () => false,
 							activityVisible: () => true,
 							advisorCollapsedLines: () => 0,

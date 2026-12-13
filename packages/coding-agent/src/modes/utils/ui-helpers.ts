@@ -287,7 +287,7 @@ interface ParkedCursor {
 	readonly prefix: TranscriptReplayPrefix;
 	readonly transcriptBlocks: WeakMap<AgentMessage, TranscriptBlock>;
 	readonly pendingTools: Map<string, PendingTool>;
-	readonly lastAssistantUsage: Usage | undefined;
+	readonly lastAssistantMessage: AssistantMessage | undefined;
 	readonly servedModelTracker: ServedModelTracker;
 	readonly anchors: ParkedAnchors;
 }
@@ -1145,7 +1145,7 @@ export class UiHelpers {
 			),
 			transcriptBlocks: ctx.transcriptBlocks,
 			pendingTools,
-			lastAssistantUsage: ctx.lastAssistantUsage,
+			lastAssistantMessage: ctx.lastAssistantMessage,
 			servedModelTracker: ctx.servedModelTracker,
 			anchors,
 		};
@@ -1156,7 +1156,7 @@ export class UiHelpers {
 		const ctx = this.ctx;
 		ctx.transcriptBlocks = parked.transcriptBlocks;
 		ctx.pendingTools = parked.pendingTools;
-		ctx.lastAssistantUsage = parked.lastAssistantUsage;
+		ctx.lastAssistantMessage = parked.lastAssistantMessage;
 		ctx.servedModelTracker = parked.servedModelTracker;
 		ctx.clearPendingExecRuns();
 		ctx.updatePendingMessagesDisplay();

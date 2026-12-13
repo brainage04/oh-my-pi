@@ -476,12 +476,13 @@ export function buildSessionContext(
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
 	path.reverse();
-	return buildBranchContext(options?.transcript ? path : projectShakeBranch(path), options);
+	return buildBranchContext(options?.transcript ? path : projectShakeBranch(path), byId, options);
 }
 
 /** Build messages from an ordered branch: original entries for a transcript, projected entries for model context. */
 export function buildBranchContext(
 	path: readonly SessionEntry[],
+	byId: Pick<ReadonlyMap<string, SessionEntry>, "get">,
 	options?: BuildSessionContextOptions,
 ): SessionContext {
 	// Extract settings and find compaction
