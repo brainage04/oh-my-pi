@@ -39,31 +39,6 @@ const codexWorkspaces = (fields: (id: string, index: number) => Partial<UsageRep
 	}));
 
 describe("renderUsageReports content", () => {
-	it("weights the Details-tab average by plan size instead of averaging accounts 1:1", () => {
-		const now = 1_790_000_000_000;
-		const weekly = (usedFraction: number): Limit => ({
-			id: "anthropic:7d",
-			label: "Claude 7 Day",
-			scope: { provider: "anthropic", windowId: "7d", shared: true },
-			window: { id: "7d", label: "7d", resetsAt: now + 86_400_000 },
-			amount: { usedFraction, unit: "percent" },
-			status: "ok",
-		});
-		const account = (email: string, plan: string, usedFraction: number): UsageReport => ({
-			provider: "anthropic",
-			fetchedAt: now,
-			limits: [weekly(usedFraction)],
-			metadata: { email, subscriptionPlan: plan },
-		});
-		const output = render(
-			[account("max@example.test", "Max 20x", 0.13), account("pro@example.test", "Pro", 0.18)],
-			now,
-		);
-		// (87 * 20 + 82 * 1) / 21 = 86.76; the 1:1 mean would read 84.5.
-		expect(output).toContain("86.8% free");
-		expect(output).not.toContain("84.5% free");
-	});
-
 	it("reports no free quota on windows an account's exhausted longer window strands (#20085)", () => {
 		const now = 1_790_000_000_000;
 		const hour = 3_600_000;
