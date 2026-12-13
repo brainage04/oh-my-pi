@@ -34,6 +34,8 @@ describe("planWeight", () => {
 		expect(planWeight(report("a", "Team 5x", []))).toBe(5);
 		expect(planWeight(report("a", "Pro", []))).toBe(1);
 		expect(planWeight(report("a", undefined, []))).toBe(1);
+		expect(planWeight(report("a", "MAX 20X", []))).toBe(20);
+		expect(planWeight(report("a", "v2x", []))).toBe(1);
 	});
 });
 
@@ -74,5 +76,16 @@ describe("buildProviderCards plan weighting", () => {
 		expect(fiveHour.fraction).toBeCloseTo(0.1, 10);
 		expect(fiveHour.notReporting).toEqual(["pro@test"]);
 		expect(notReportingTag(fiveHour)).toBe("N/A ×1");
+	});
+
+	it("names an account whose limit carries no fraction when other accounts report one", () => {
+		const noFraction = { ...limit("7d", 0), amount: { used: 15, unit: "usd" } } as UsageLimit;
+		const [card] = buildProviderCards(
+			[report("capped@test", "Pro", [limit("7d", 0.2)]), report("uncapped@test", "Pro", [noFraction])],
+			NOW,
+		);
+		const row = card!.windows[0]!;
+		expect(row.fraction).toBeCloseTo(0.2, 10);
+		expect(row.notReporting).toEqual(["uncapped@test"]);
 	});
 });

@@ -114,7 +114,7 @@ export function amountText(amount: string | undefined, status: LimitStatus, capi
 
 /** Multiplier a plan label names (`Max 20x` → 20, `Team 5x` → 5); 1 for `Pro` and labels without one. */
 export function planWeight(report: Pick<UsageReport, "metadata">): number {
-	const multiplier = /(\d+)x\b/i.exec(usageSubscriptionPlan(report) ?? "")?.[1];
+	const multiplier = /(?:^|[\s_-])(\d+)x\b/i.exec(usageSubscriptionPlan(report) ?? "")?.[1];
 	const weight = multiplier === undefined ? 1 : Number(multiplier);
 	return Number.isFinite(weight) && weight > 0 ? weight : 1;
 }
@@ -222,25 +222,31 @@ export function buildProviderCards(
 		const missing = unavailable.filter(account => account.provider === provider).map(account => account.label);
 		const buckets = new Map<
 			string,
-			{ label: string; limits: UsageLimit[]; weights: number[]; accounts: Set<number> }
+			{ label: string; limits: UsageLimit[]; weights: number[]; accounts: Set<number>; measured: Set<number> }
 		>();
 		for (const [index, report] of providerReports.entries()) {
 			for (const limit of report.limits) {
 				const label = formatLimitTitle(limit);
 				const key = bucketKey(label, limit);
 				let bucket = buckets.get(key);
-				if (!bucket) buckets.set(key, (bucket = { label, limits: [], weights: [], accounts: new Set() }));
+				if (!bucket)
+					buckets.set(
+						key,
+						(bucket = { label, limits: [], weights: [], accounts: new Set(), measured: new Set() }),
+					);
 				bucket.limits.push(limit);
 				bucket.weights.push(planWeight(report));
 				bucket.accounts.add(index);
+				if (resolveUsedFraction(limit) !== undefined) bucket.measured.add(index);
 			}
 		}
-		const declared = [...buckets.values()].map(({ label, limits, weights, accounts }) => {
+		const declared = [...buckets.values()].map(({ label, limits, weights, accounts, measured }) => {
 			const fraction = weightedMeanFraction(
 				limits.map((limit, i) => ({ fraction: resolveUsedFraction(limit), weight: weights[i]! })),
 			);
+			const reporting = fraction === undefined ? accounts : measured;
 			const notReporting = providerReports.flatMap((report, index) =>
-				accounts.has(index) ? [] : [accountIdentity(report, index)],
+				reporting.has(index) ? [] : [accountIdentity(report, index)],
 			);
 			let fullest = limits[0]!;
 			for (const limit of limits) {

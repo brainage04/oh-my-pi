@@ -115,6 +115,7 @@ import {
 import { formatAiuCredits } from "../../session/aiu-billing";
 import { formatRemainingOnlyTotal, isUsedOnlyAbsoluteAmount } from "../../slash-commands/helpers/usage-amounts";
 import { requestUsageReports } from "../../slash-commands/helpers/usage-report";
+import { planWeight, weightedMeanFraction } from "../../ui/overlays/panels/usage-dashboard-model";
 import type { UnavailableUsageAccount } from "../view-model/overlays/usage-dashboard";
 
 import { cfgTerminalShowImages } from "../settings";
@@ -2601,14 +2602,15 @@ function resolveAggregateStatus(limits: UsageLimit[]): AggregateDisplayStatus {
 	return "exhausted";
 }
 
-function formatAggregateAmount(limits: UsageLimit[]): string {
+function formatAggregateAmount(limits: UsageLimit[], reports: readonly UsageReport[]): string {
 	const fractions = limits
 		.map(limit => resolveUsedFraction(limit))
 		.filter((value): value is number => value !== undefined);
 	if (fractions.length === limits.length && fractions.length > 0) {
-		const sum = fractions.reduce((total, value) => total + value, 0);
-		const avgRemaining = Math.max(0, ((limits.length - sum) / limits.length) * 100);
-		return `${formatNumber(avgRemaining)}% free`;
+		const used = weightedMeanFraction(
+			limits.map((limit, index) => ({ fraction: resolveUsedFraction(limit), weight: planWeight(reports[index]!) })),
+		)!;
+		return `${formatNumber(Math.max(0, (1 - used) * 100))}% free`;
 	}
 
 	const amounts = limits
@@ -2927,7 +2929,7 @@ export function renderUsageReports(
 			});
 			const sortedLimits = entries.map(entry => entry.limit);
 			const sortedReports = entries.map(entry => entry.report);
-			return { group, sortedLimits, sortedReports, amountText: formatAggregateAmount(sortedLimits) };
+			return { group, sortedLimits, sortedReports, amountText: formatAggregateAmount(sortedLimits, sortedReports) };
 		});
 
 		const sectionCount = renderableGroups.reduce((max, g) => Math.max(max, g.sortedLimits.length), 0);
