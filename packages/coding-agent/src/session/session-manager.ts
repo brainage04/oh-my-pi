@@ -5242,7 +5242,7 @@ export class SessionManager {
 	 * the full-history display transcript, from the current leaf path.
 	 */
 	buildSessionContext(options?: BuildSessionContextOptions): SessionContext {
-		return buildBranchContext(options?.transcript ? this.getBranchView() : this.getModelBranchView(), {
+		return buildBranchContext(options?.transcript ? this.getBranchView() : this.getModelBranchView(), this.#index, {
 			resolveFrameData: data => this.resolveFrameData(data),
 			...options,
 			diagnosticTranscript:
