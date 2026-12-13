@@ -10,9 +10,9 @@ const user = (content: string): AgentMessage => ({ role: "user", timestamp: 1, c
 const custom = (display = true) => createCustomMessage("status", "status", display, { step: 1 }, timestamp);
 const rewritten = (strippedToolCalls = 1) => ({ ...makeAssistantMessage(), timestamp: 2, strippedToolCalls });
 const summary = () => createBranchSummaryMessage("branch", "entry-id", timestamp);
-const context = (messages: AgentMessage[], cacheMissExplainedAt?: boolean[]): SessionContext => ({
+const context = (messages: AgentMessage[], cacheMissReasonsAt?: (string | undefined)[]): SessionContext => ({
 	messages,
-	cacheMissExplainedAt,
+	cacheMissReasonsAt,
 	models: {},
 	injectedTtsrRules: [],
 	mode: "none",
@@ -45,15 +45,14 @@ describe("TranscriptReplayPrefix", () => {
 		expect(prefix.matches(context([custom(), rewritten(2)]))).toBe(false);
 	});
 
-	it("compares the parked cache flags, not pending or appended cache resets", () => {
-		const flags = [true];
+	it("compares the parked cache reasons, not appended cache resets", () => {
+		const flags: (string | undefined)[] = ["context changed"];
 		const live = context([rewritten()], flags);
 		const prefix = new TranscriptReplayPrefix(live);
-		live.nextCacheMissExplained = true;
 		live.messages.push(rewritten());
-		flags.push(true);
+		flags.push("context changed");
 		expect(prefix.matches(live)).toBe(true);
-		flags[0] = false;
+		flags[0] = undefined;
 		expect(prefix.matches(live)).toBe(false);
 		const withoutFlags = new TranscriptReplayPrefix(context([live.messages[0]!]));
 		expect(withoutFlags.matches(live)).toBe(true);

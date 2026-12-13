@@ -115,6 +115,7 @@ function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafI
 			mode: ctx,
 			shell: ctx.shell,
 			display: {
+				usageItems: signal(new Set()),
 				toolOutputExpanded: signal(false),
 				toolActivity: signal("detailed"),
 				hideThinking: signal(false),
@@ -131,6 +132,7 @@ function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafI
 				readPreview: signal(false),
 			},
 			messages: {
+				audioFile: () => undefined,
 				expanded: () => false,
 				activityVisible: () => true,
 				advisorCollapsedLines: () => 0,
