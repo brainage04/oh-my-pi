@@ -31,6 +31,7 @@ import type { AgentSessionEvent } from "../session/agent-session";
 import { toWireEvent } from "../session/loop-end-wire";
 import { stripImagesFromMessage, USER_INTERRUPT_LABEL } from "../session/messages";
 import type { SessionEntry as StoredSessionEntry } from "../session/session-entries";
+import { inheritedProviderPromptCacheKey } from "../session/session-provider-boundary";
 import { TASK_SUBAGENT_LIFECYCLE_CHANNEL, TASK_SUBAGENT_PROGRESS_CHANNEL } from "../task/types";
 import { generateRoomKey, generateWriteToken, importRoomKey } from "./crypto";
 import { collabDisplayName } from "./display-name";
@@ -1035,7 +1036,13 @@ export class CollabHost {
 		const welcome = encodeFrame({
 			t: "welcome",
 			proto: COLLAB_PROTO,
-			header: snapshot.header,
+			header: {
+				...snapshot.header,
+				providerPromptCacheKey:
+					snapshot.header.providerPromptCacheKey === undefined
+						? undefined
+						: inheritedProviderPromptCacheKey(this.#ctx.sessionManager),
+			},
 			state,
 			agents: this.#snapshotAgents(),
 			entryCount: snapshotEntries.json.length,
