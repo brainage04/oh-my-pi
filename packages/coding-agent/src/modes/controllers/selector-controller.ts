@@ -281,12 +281,14 @@ function forkSiblings(index: BranchIndex, entryId: string): SessionTreeNode[] {
 function siblingBranchPaths(index: BranchIndex, entryId: string): BranchVariantPath[] {
 	return forkSiblings(index, entryId).map(sibling => {
 		const entries: TranscriptEntry[] = [];
+		let leafId = sibling.entry.id;
 		let node: SessionTreeNode | undefined = sibling;
 		while (node) {
+			leafId = node.entry.id;
 			if (isTranscriptEntry(node.entry)) entries.push(node.entry);
 			node = node.children.findLast(child => index.carries.has(child));
 		}
-		return { rootId: sibling.entry.id, entries };
+		return { rootId: sibling.entry.id, leafId, entries };
 	});
 }
 

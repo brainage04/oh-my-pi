@@ -1148,12 +1148,8 @@ export class CacheWarmer {
 			this.#getModeStopReason(run) ??
 			(run.change() !== undefined ? "conversation context changed" : undefined) ??
 			(run.phase === "idle" ? this.#idleStopReason(run) : undefined);
-		if (!reason) {
-			const expiresAt = this.#expiresAt(run);
-			if (expiresAt === undefined) reason = "cache lifetime unavailable";
-			else if (Date.now() > expiresAt - CACHE_WARMING_EXPIRY_MARGIN_MS)
-				reason = "cache expiry safety margin reached";
-		}
+		if (!reason && Date.now() > this.#expiresAt(run) - CACHE_WARMING_EXPIRY_MARGIN_MS)
+			reason = "cache expiry safety margin reached";
 		if (!reason) return true;
 		this.#stop(reason);
 		return false;

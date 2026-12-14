@@ -45,6 +45,9 @@
 
 - Tern no longer resends unchanged transcript content when forking or rebuilding long sessions, or reuploads images it already has when resuming a session.
 - Fixed stray text at startup and images appearing as rows of boxes in terminals launched from a Tern shell, including editor terminals that use xterm.js.
+### Added
+
+- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
 
 ## [19.6.0] - 2026-12-12
 
@@ -80,9 +83,6 @@
 
 - Fixed inline images in Windows Terminal looking squashed and blurry when the profile sets a custom cell width or height (`font.cellWidth` / `font.cellHeight`): the cell shape is now read from Windows Terminal's settings ([#22385](https://github.com/can1357/oh-my-pi/pull/22385) by [@nszceta](https://github.com/nszceta)).
 - Fixed images scaled to fit a width or height cap being squeezed horizontally to whole columns instead of keeping their aspect ratio ([#22385](https://github.com/can1357/oh-my-pi/pull/22385) by [@nszceta](https://github.com/nszceta)).
-### Added
-
-- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
 
 ## [19.4.10] - 2026-12-09
 

@@ -247,6 +247,7 @@ export interface BuildSessionContextOptions {
 	inFlightToolCallIds?: ReadonlySet<string>;
 	/** Price and resolve persisted snapcompact frame payloads on demand. */
 	resolveFrameData?: (data: string) => snapcompact.LazyFrameData | undefined;
+	resolveEntry?: (id: string) => SessionEntry | undefined;
 	/** Archive frame bytes the LLM context attaches: the active model's {@link snapcompact.frameDataBytesBudget}
 	 *  (unset: {@link snapcompact.DEFAULT_FRAME_DATA_BYTES_BUDGET}). */
 	maxFrameDataBytes?: number;
@@ -487,13 +488,15 @@ export function buildSessionContext(
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
 	path.reverse();
-	return buildBranchContext(options?.transcript ? path : projectShakeBranch(path), byId, options);
+	return buildBranchContext(options?.transcript ? path : projectShakeBranch(path), {
+		...options,
+		resolveEntry: byId.get.bind(byId),
+	});
 }
 
 /** Build messages from an ordered branch: original entries for a transcript, projected entries for model context. */
 export function buildBranchContext(
 	path: readonly SessionEntry[],
-	byId: Pick<ReadonlyMap<string, SessionEntry>, "get">,
 	options?: BuildSessionContextOptions,
 ): SessionContext {
 	// Extract settings and find compaction
@@ -640,7 +643,7 @@ export function buildBranchContext(
 			entry.details.kind === DISCARDED_ENTRY_BRANCH_MARKER &&
 			typeof entry.details.discardedEntryId === "string"
 		) {
-			const discarded = byId.get(entry.details.discardedEntryId);
+			const discarded = options.resolveEntry?.(entry.details.discardedEntryId);
 			if (discarded?.type === "message" && discarded.message.role === "assistant") {
 				if (assistantUsageIsBilled(discarded.message.usage)) pushMessage(discarded.message, discarded.id);
 			}
