@@ -136,6 +136,7 @@ import {
 	type SessionInfo,
 } from "./session/session-listing";
 import { ForkSourceNotFoundError, SessionManager, SessionMoveRefusedError } from "./session/session-manager";
+import { inheritedProviderPromptCacheKey } from "./session/session-provider-boundary";
 import { sessionDirForCwd } from "./session/session-paths";
 import { forkIfMovedAway } from "./session/session-transfer";
 import { shouldShowStartupSplash } from "./startup-splash";
@@ -1594,7 +1595,7 @@ export async function buildSessionOptions(
 		options.providerPromptCacheKey = parsed.providerPromptCacheKey;
 		options.providerPromptCacheKeySource = "explicit";
 	} else {
-		const header = sessionManager?.getHeader();
+		const inheritedCacheKey = sessionManager ? inheritedProviderPromptCacheKey(sessionManager) : undefined;
 		const forkCacheShapeChanged =
 			(scopedModels.length > 0 && !restoringSession) ||
 			parsed.model !== undefined ||
@@ -1605,8 +1606,8 @@ export async function buildSessionOptions(
 			parsed.tools !== undefined ||
 			parsed.noTools === true ||
 			outputSchema !== undefined;
-		if (!forkCacheShapeChanged && header?.providerPromptCacheKey) {
-			options.providerPromptCacheKey = header.providerPromptCacheKey;
+		if (!forkCacheShapeChanged && inheritedCacheKey) {
+			options.providerPromptCacheKey = inheritedCacheKey;
 			options.providerPromptCacheKeySource = "fork";
 		}
 	}
