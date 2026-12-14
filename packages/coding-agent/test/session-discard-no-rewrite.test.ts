@@ -366,3 +366,58 @@ describe("discarding a failed turn on a long session", () => {
 		}
 	});
 });
+
+describe("partial forks of discarded billed turns", () => {
+	it.each([false, true])("retains off-branch attempts and their billing once (inherited: %s)", async inherited => {
+		using tempDir = TempDir.createSync("@pi-discard-fork-");
+		const source = SessionManager.create(tempDir.path(), tempDir.path());
+		let fork: SessionManager | undefined;
+		try {
+			const userId = source.appendMessage({ role: "user", content: "Try again.", timestamp: 1 });
+			const failedId = source.appendMessage({
+				role: "assistant",
+				content: [],
+				api: "anthropic-messages",
+				provider: "anthropic",
+				model: "claude-sonnet-4-5",
+				stopReason: "error",
+				errorMessage: "Provider stopped",
+				usage: { ...USAGE, cost: { ...USAGE.cost, total: 0.25 }, premiumRequests: 1 },
+				timestamp: 2,
+			});
+			source.branch(userId);
+			await source.discardEntryDurably(failedId);
+			const leafId = source.appendMessage({ role: "user", content: "Continue.", timestamp: 3 });
+			await source.flush();
+			const sourceFile = source.getSessionFile();
+			if (!sourceFile) throw new Error("Expected a persisted source");
+			fork = await SessionManager.forkFrom(sourceFile, tempDir.path(), tempDir.path(), undefined, {
+				resetInheritedCost: inherited,
+				suppressBreadcrumb: true,
+			});
+			const expectedUsage = fork.getUsageStatistics();
+			const expectedBranch = fork.getBranch().map(entry => entry.id);
+			const expectedOrder = fork.getEntries().map(entry => entry.id);
+			const forkFile = fork.createBranchedSession(leafId, { trigger: "rewind", subagentTree: { cost: 0 } });
+			if (!forkFile) throw new Error("Expected a persisted partial fork");
+			await fork.flush();
+			const reloaded = await SessionManager.open(forkFile, tempDir.path());
+			try {
+				expect(reloaded.getEntries().map(entry => entry.id)).toEqual(expectedOrder);
+				expect(reloaded.getBranch().map(entry => entry.id)).toEqual(expectedBranch);
+				const attempt = expect.objectContaining({ role: "assistant", errorMessage: "Provider stopped" });
+				expect(reloaded.buildSessionContext({ transcript: true }).messages.filter(message =>
+					message.role === "assistant",
+				)).toEqual([attempt]);
+				expect(reloaded.buildSessionContext().messages).not.toContainEqual(attempt);
+				expect(reloaded.getUsageStatistics()).toEqual(expectedUsage);
+				expect(reloaded.getForkBaseline()?.own ?? 0).toBe(inherited ? 0 : 0.25);
+			} finally {
+				await reloaded.close();
+			}
+		} finally {
+			await fork?.close();
+			await source.close();
+		}
+	});
+});
