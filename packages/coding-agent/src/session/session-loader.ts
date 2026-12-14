@@ -829,6 +829,9 @@ async function loadSessionEntriesReadOnly(filePath: string, storage?: SessionSto
 	const entries = await loadEntriesFromFile(filePath, storage);
 	if (entries.length === 0) return [];
 	migrateToCurrentVersion(entries);
-	for (const entry of entries) repairTruncatedSnapcompactFrames(entry);
+	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "assistant") normalizeAssistantUsage(entry.message);
+		repairTruncatedSnapcompactFrames(entry);
+	}
 	return entries.filter((e): e is SessionEntry => e.type !== "session");
 }
