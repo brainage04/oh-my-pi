@@ -9,7 +9,10 @@ import { buildSessionOptions } from "@oh-my-pi/pi-coding-agent/main";
 import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import {
+	CURRENT_SESSION_VERSION,
+	PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE,
+} from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { TempDir } from "@oh-my-pi/pi-utils";
 
@@ -131,6 +134,34 @@ describe("provider prompt-cache key session affinity", () => {
 			);
 			expect(options.model).toBe(OPENAI_TEST_MODEL);
 			expect(options.providerPromptCacheKey).toBeUndefined();
+		} finally {
+			authStorage.close();
+		}
+	});
+
+	it.each([
+		["active inheritance", false, undefined, PARENT_ID, "fork"],
+		["retired inheritance", true, undefined, undefined, undefined],
+		["explicit caller key after retirement", true, "caller-affinity", "caller-affinity", "explicit"],
+	] as const)("builds CLI options with %s", async (_name, retired, callerKey, expectedKey, expectedSource) => {
+		using tempDir = TempDir.createSync("omp-prompt-cache-cli-retirement-");
+		const { cwd, manager } = await forkFixture(tempDir);
+		if (retired) {
+			manager.appendCustomEntry(PROVIDER_PROMPT_CACHE_KEY_RETIRED_CUSTOM_TYPE, {
+				sessionId: manager.getSessionId(),
+			});
+		}
+		const authStorage = await AuthStorage.create(tempDir.join("cli-auth.db"));
+		try {
+			const options = await buildSessionOptions(
+				parseArgs(["--cwd", cwd, "--continue", ...(callerKey ? ["--prompt-cache-key", callerKey] : [])]),
+				[],
+				manager,
+				new ModelRegistry(authStorage, tempDir.join("models.yml")),
+				Settings.isolated({ "marketplace.autoUpdate": "off" }),
+			);
+			expect(options.providerPromptCacheKey).toBe(expectedKey);
+			expect(options.providerPromptCacheKeySource).toBe(expectedSource);
 		} finally {
 			authStorage.close();
 		}
