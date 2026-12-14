@@ -5510,6 +5510,11 @@ export class SessionManager {
 				entriesToKeep.push({ ...entry, activeLeafId });
 			}
 		}
+		activeLeafId = branchPath.findLast(entry => entry.type !== "label")?.id ?? null;
+		const lastKept = entriesToKeep.at(-1);
+		if (lastKept && lastKept.id !== activeLeafId) {
+			entriesToKeep[entriesToKeep.length - 1] = { ...lastKept, activeLeafId };
+		}
 		const labelsToCarry: Array<{ targetId: string; label: string }> = [];
 		for (const [targetId, label] of this.#index.labelsInEffect()) {
 			if (branchIds.has(targetId)) labelsToCarry.push({ targetId, label });
