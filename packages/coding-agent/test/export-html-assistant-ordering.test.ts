@@ -332,7 +332,7 @@ describe("HTML export billed attempts", () => {
 		expect(sidebar(rendered).some(label => label.includes("assistant:"))).toBe(true);
 	});
 
-	test("projects billed discarded attempts into the active transcript without changing ancestry or totals", () => {
+	test.each([false, true])("projects billed discards once outside ancestry (premium-only: %s)", premiumOnly => {
 		const user = messageEntry("user", null, { role: "user", content: "Try again" });
 		const attempt = messageEntry("attempt", "user", {
 			role: "assistant",
@@ -340,22 +340,32 @@ describe("HTML export billed attempts", () => {
 			stopReason: "error",
 			errorMessage: "Provider stopped",
 			usage: {
-				input: 900, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 940,
-				cost: { input: 0.25, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.25 },
+				input: premiumOnly ? 0 : 900,
+				output: premiumOnly ? 0 : 40,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: premiumOnly ? 0 : 940,
+				premiumRequests: premiumOnly ? 1 : 0,
+				cost: { input: premiumOnly ? 0 : 0.25, output: 0, cacheRead: 0, cacheWrite: 0, total: premiumOnly ? 0 : 0.25 },
 			},
 		});
 		const marker: SessionEntry = {
-			type: "branch_summary", id: "marker", parentId: "user", timestamp: user.timestamp,
-			fromId: "attempt", summary: "",
+			type: "branch_summary",
+			id: "marker",
+			parentId: "user",
+			timestamp: user.timestamp,
+			fromId: "attempt",
+			summary: "",
 			details: { kind: "discarded-entry-branch", discardedEntryId: "attempt" },
 		};
 		const next = messageEntry("next", "marker", { role: "user", content: "Continue" });
 		const rendered = renderExportViewer([user, attempt, marker, next], "next");
 		expect(rendered.document.querySelectorAll(".assistant-message")).toHaveLength(1);
-		expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("$0.250000");
+		if (!premiumOnly) expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("$0.250000");
 		expect(rendered.document.getElementById("messages")?.textContent).toMatch(/Try again.*Provider stopped.*Continue/s);
-		expect(rendered.document.getElementById("header-container")?.textContent).toContain("$0.250");
+		expect(rendered.document.getElementById("header-container")?.textContent).toContain(premiumOnly ? "$0.000" : "$0.250");
 		const attemptRow = rows(rendered).find(row => row.dataset.id === "attempt");
+		expect(attemptRow).toBeDefined();
 		expect(attemptRow?.classList.contains("in-path")).toBe(false);
 	});
 });

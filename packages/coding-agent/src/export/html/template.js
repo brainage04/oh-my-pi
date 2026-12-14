@@ -1469,7 +1469,17 @@
         const fragment = document.createDocumentFragment();
 
         const renderContext = sessionContext;
+        const transcriptIds = new Set(path.map(entry => entry.id));
         for (const entry of path) {
+          if (entry.type === 'branch_summary' && entry.details?.kind === 'discarded-entry-branch') {
+            const discarded = byId.get(entry.details.discardedEntryId);
+            if (discarded?.type === 'message' && discarded.message.role === 'assistant' &&
+                hasAttemptUsage(discarded.message) && !transcriptIds.has(discarded.id)) {
+              transcriptIds.add(discarded.id);
+              const attemptNode = renderEntryToNode(discarded, sessionContext);
+              if (attemptNode) fragment.appendChild(attemptNode);
+            }
+          }
           const node = renderEntryToNode(entry, sessionContext);
           if (node) {
             fragment.appendChild(node);
