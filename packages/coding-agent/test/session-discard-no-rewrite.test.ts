@@ -406,9 +406,9 @@ describe("partial forks of discarded billed turns", () => {
 				expect(reloaded.getEntries().map(entry => entry.id)).toEqual(expectedOrder);
 				expect(reloaded.getBranch().map(entry => entry.id)).toEqual(expectedBranch);
 				const attempt = expect.objectContaining({ role: "assistant", errorMessage: "Provider stopped" });
-				expect(reloaded.buildSessionContext({ transcript: true }).messages.filter(message =>
-					message.role === "assistant",
-				)).toEqual([attempt]);
+				expect(
+					reloaded.buildSessionContext({ transcript: true }).messages.filter(message => message.role === "assistant"),
+				).toEqual([attempt]);
 				expect(reloaded.buildSessionContext().messages).not.toContainEqual(attempt);
 				expect(reloaded.getUsageStatistics()).toEqual(expectedUsage);
 				expect(reloaded.getForkBaseline()?.own ?? 0).toBe(inherited ? 0 : 0.25);

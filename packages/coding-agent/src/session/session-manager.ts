@@ -68,6 +68,7 @@ import {
 import { projectShakeBranch, SHAKE_DELTA_TYPE, type ShakeDelta } from "./shake-delta";
 import { isToolArchive } from "./diagnostic-transcript";
 import { CacheResetTracker } from "./transcript/cache-reset-tracker";
+import { assistantUsageIsBilled } from "./transcript/transcript-render-helpers";
 import {
 	type AssistantCacheStatistics,
 	type BranchSummaryEntry,
@@ -5081,9 +5082,10 @@ export class SessionManager {
 	 * the full-history display transcript, from the current leaf path.
 	 */
 	buildSessionContext(options?: BuildSessionContextOptions): SessionContext {
-		return buildBranchContext(options?.transcript ? this.getBranchView() : this.getModelBranchView(), this.#index, {
+		return buildBranchContext(options?.transcript ? this.getBranchView() : this.getModelBranchView(), {
 			resolveFrameData: data => this.resolveFrameData(data),
 			...options,
+			resolveEntry: id => this.#index.get(id),
 			diagnosticTranscript:
 				options?.diagnosticTranscript || (options?.transcript && isToolArchive(this.#sessionFile)),
 		});
@@ -5305,18 +5307,40 @@ export class SessionManager {
 		const samplingChange = this.#latestSamplingChange();
 		if (branchPath.length === 0) throw new Error(`Entry ${leafId} not found`);
 
-		// Drop label entries from the path; recreate them fresh from the resolved map.
-		// Every kept entry lies on the forked path, so a late-usage or off-branch leaf
-		// marker no longer applies.
-		const entriesToKeep: SessionEntry[] = [];
+		const branchIds = new Set(branchPath.filter(entry => entry.type !== "label").map(entry => entry.id));
+		const keptIds = new Set(branchIds);
 		for (const entry of branchPath) {
-			if (entry.type === "label") continue;
-			entriesToKeep.push(entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined });
+			if (
+				entry.type !== "branch_summary" ||
+				!isRecord(entry.details) ||
+				entry.details.kind !== DISCARDED_ENTRY_BRANCH_MARKER ||
+				typeof entry.details.discardedEntryId !== "string"
+			) {
+				continue;
+			}
+			const discarded = this.#index.get(entry.details.discardedEntryId);
+			if (
+				discarded?.type === "message" &&
+				discarded.message.role === "assistant" &&
+				assistantUsageIsBilled(discarded.message.usage)
+			) {
+				keptIds.add(discarded.id);
+			}
 		}
-		const keptIds = new Set(entriesToKeep.map(entry => entry.id));
+		const entriesToKeep: SessionEntry[] = [];
+		let activeLeafId: string | null = null;
+		for (const entry of this.#entries) {
+			if (!keptIds.has(entry.id)) continue;
+			if (branchIds.has(entry.id)) {
+				entriesToKeep.push(entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined });
+				activeLeafId = entry.id;
+			} else {
+				entriesToKeep.push({ ...entry, activeLeafId });
+			}
+		}
 		const labelsToCarry: Array<{ targetId: string; label: string }> = [];
 		for (const [targetId, label] of this.#index.labelsInEffect()) {
-			if (keptIds.has(targetId)) labelsToCarry.push({ targetId, label });
+			if (branchIds.has(targetId)) labelsToCarry.push({ targetId, label });
 		}
 
 		const timestamp = nowIso();
@@ -5353,7 +5377,7 @@ export class SessionManager {
 		};
 
 		const labels: LabelEntry[] = [];
-		let parentId = entriesToKeep[entriesToKeep.length - 1]?.id ?? null;
+		let parentId = activeLeafId;
 		for (const carried of labelsToCarry) {
 			const labelEntry: LabelEntry = {
 				type: "label",
