@@ -791,7 +791,10 @@ export async function loadSessionMessagesReadOnly(filePath: string, storage?: Se
 	const entries = await loadEntriesFromFile(filePath, storage);
 	if (entries.length === 0) return [];
 	migrateToCurrentVersion(entries);
-	for (const entry of entries) repairTruncatedSnapcompactFrames(entry);
+	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "assistant") normalizeAssistantUsage(entry.message);
+		repairTruncatedSnapcompactFrames(entry);
+	}
 	const blobs = new BlobStore(getBlobsDir());
 	const sessionEntries = entries.filter((e): e is SessionEntry => e.type !== "session");
 	const { messages } = buildSessionContext(sessionEntries, undefined, undefined, {

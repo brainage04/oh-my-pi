@@ -3619,7 +3619,6 @@ export class EventController {
 				this.ctx.showWarning(event.errorMessage);
 			} else if (!event.skipped) {
 				this.ctx.lastAssistantMessage = undefined;
-				this.ctx.rebuildChatFromMessages();
 				this.ctx.statusLine.refresh();
 				this.ctx.showStatus(label("done"), feedback.state);
 			}

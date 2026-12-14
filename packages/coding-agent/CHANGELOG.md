@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fork patches
+
+- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
+- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
+- Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
+- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
+- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
+- Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
+- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
+- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
+- HTML exports embed the viewer generated with this fork.
+- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
+- Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
+
 ## [19.6.0] - 2026-12-12
 
 ### Added
@@ -217,19 +231,6 @@
 - Local ONNX title models (e.g. LFM2.5 230M) load again instead of failing with `Cannot access 'worker' before initialization` (shown minified as `'l'` in release builds)
 - `/extensions` no longer copies a project's `disabledExtensions` into the global config when an item is toggled; an item another config layer disables or re-enables shows why its switch is blocked instead of silently doing nothing ([#22389](https://github.com/can1357/oh-my-pi/pull/22389) by [@H4vC](https://github.com/H4vC))
 - Fixed images and charts in Windows Terminal looking squashed and blurry when the profile sets a custom cell width or height (`font.cellWidth` / `font.cellHeight`); `/debug` terminal info shows the cell size images are laid out in ([#22385](https://github.com/can1357/oh-my-pi/pull/22385) by [@nszceta](https://github.com/nszceta)).
-### Fork patches
-
-- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
-- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
-- Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
-- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
-- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
-- Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
-- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
-- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
-- HTML exports embed the viewer generated with this fork.
-- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
-- Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
 
 ## [19.4.10] - 2026-12-09
 
