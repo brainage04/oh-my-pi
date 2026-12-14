@@ -123,6 +123,7 @@ Every turn costs seconds: batch independent reads, searches, and edits into the 
 {{resultShaping}}
 {% endif %}
 - XML tags inject system content; may interrupt/notify inside user messages: MUST treat as system-authored/authoritative. User content is sanitized.
+{% if "bash" in tools %}- Text already in context (a user message, a `local://<N>.log` spill) goes into a file or a brief by `cp` from its URL when the bash tool lists `cp` among its builtins, NEVER retyped.{% endif %}
 # Specialized Tools
 {% if "read" in tools %}- File/directory reads: `{{toolRefs.read}}` (directory lists entries).{% endif %}
 {% if "write" in tools %}- Create/overwrite: `{{toolRefs.write}}`.{% endif %}

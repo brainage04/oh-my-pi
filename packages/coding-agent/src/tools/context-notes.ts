@@ -28,20 +28,33 @@ interface ContextNotesToolDetails {
 
 type ExperimentalContextSessionManager = NonNullable<ToolSession["sessionManager"]>;
 
-/** The session journal when experimental context management may use it, else why not. */
-function resolveExperimentalContextSession(session: ToolSession): ExperimentalContextSessionManager | string {
-	if (cfgCompactionExperimentalContextManagement.get(session.settings) !== true) {
-		return "Experimental context management is disabled.";
-	}
+/**
+ * The session's own journal whatever the experimental flag says, else why not. The identity check
+ * keeps advisor tools from reading the parent agent's journal.
+ */
+export function resolveOwnedSessionManager(
+	session: ToolSession,
+	subject: string,
+): ExperimentalContextSessionManager | string {
 	if (session.isDisposed?.()) {
-		return "Experimental context management is unavailable because this session is disposed.";
+		return `${subject} is unavailable because this session is disposed.`;
 	}
 	const manager = session.sessionManager;
 	const ownerId = session.getSessionId?.();
 	if (!manager || !ownerId || manager.getSessionId?.() !== ownerId) {
-		return "Experimental context management is unavailable for this session.";
+		return `${subject} is unavailable for this session.`;
 	}
 	return manager;
+}
+
+const EXPERIMENTAL_CONTEXT_SUBJECT = "Experimental context management";
+
+/** The session journal when experimental context management may use it, else why not. */
+function resolveExperimentalContextSession(session: ToolSession): ExperimentalContextSessionManager | string {
+	if (cfgCompactionExperimentalContextManagement.get(session.settings) !== true) {
+		return `${EXPERIMENTAL_CONTEXT_SUBJECT} is disabled.`;
+	}
+	return resolveOwnedSessionManager(session, EXPERIMENTAL_CONTEXT_SUBJECT);
 }
 
 /**

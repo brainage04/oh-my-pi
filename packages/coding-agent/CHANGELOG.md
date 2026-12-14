@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `history://current/user/<n>` to copy one of your own user messages without retyping it.
+
 ### Fixed
 
 - ACP prompt responses wait for in-flight updates, with a bounded wait when cancelled ([#21525](https://github.com/can1357/oh-my-pi/pull/21525) by [@Phoenix-](https://github.com/Phoenix-))

@@ -16,6 +16,8 @@
  * - history:// - Index of all registry + on-disk agents (id, status, kind, last activity)
  * - history://<agentId> - Transcript of that agent (`session/transcript-view.ts`):
  *   complete by default; `?detail=`, `?budget=`, `?turns=` compact or narrow it
+ * - history://current/user/<n> - Exact text of one of the caller's own user messages:
+ *   -1 is the latest, 1 the first. Needs no experimental flag.
  * - history://current/full - Full, caller-bound current branch history (experimental);
  *   bare history://current reads the same unless an agent is named `current`. With
  *   `?detail=`, `?budget=` or `?turns=` either reads as a `history://<id>` transcript.
@@ -52,7 +54,7 @@ import {
 	type HookMessage,
 	type PythonExecutionMessage,
 } from "../session/messages";
-import { customMessageEntryMessage } from "../session/transcript/transcript-entry";
+import { customMessageEntryMessage, textContent } from "../session/transcript/transcript-entry";
 import { loadSessionMessagesReadOnly } from "../session/session-loader";
 import type { SessionEntry } from "../session/session-entries";
 import type { SessionStorage } from "../session/session-storage";
@@ -186,21 +188,28 @@ interface RefLookup {
 	storage?: SessionStorage;
 }
 
+type CurrentRoute = { kind: "full" | "bare" } | { kind: "user"; index: number };
+
+const CURRENT_USER_PATH = /^\/user\/(-?[1-9]\d*)$/;
+
 /**
  * `full` for `history://current/full`, `bare` for `history://current` (which
- * means the same unless an agent is named `current`), undefined for any other
- * id; throws for any other `current/<path>`.
+ * means the same unless an agent is named `current`), `user` for
+ * `history://current/user/<n>`, undefined for any other id; throws for any
+ * other `current/<path>`.
  */
-function currentRoute(url: InternalUrl): "full" | "bare" | undefined {
+function currentRoute(url: InternalUrl): CurrentRoute | undefined {
 	const agentId = url.rawHost || url.hostname;
 	if (agentId.toLowerCase() !== "current") return undefined;
-	if (!url.pathname || url.pathname === "/") return "bare";
+	if (!url.pathname || url.pathname === "/") return { kind: "bare" };
+	const user = CURRENT_USER_PATH.exec(url.pathname);
+	if (user && !url.search && !url.hash) return { kind: "user", index: Number(user[1]) };
 	if (url.pathname !== "/full" || url.hash) {
 		throw new Error(
-			"Invalid history://current route; use history://current/full, optionally with ?detail=, ?budget= or ?turns= (selectors may follow it)",
+			"Invalid history://current route; use history://current/full, optionally with ?detail=, ?budget= or ?turns= (selectors may follow it), or history://current/user/<n>",
 		);
 	}
-	return "full";
+	return { kind: "full" };
 }
 
 /** Humanize a last-activity timestamp as `Ns/Nm/Nh/Nd ago`. */
@@ -510,11 +519,11 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 	 */
 	async locate(url: InternalUrl, context?: ResolveContext): Promise<string | null> {
 		const current = currentRoute(url);
-		if (current === "full") return null;
+		if (current?.kind === "full" || current?.kind === "user") return null;
 		const agentId = url.rawHost || url.hostname;
 		if (!agentId) return null;
 		const { ref, root, storage } = await this.#lookup(agentId, context);
-		if (!ref && current === "bare") return null;
+		if (!ref && current?.kind === "bare") return null;
 		// A custom storage key is not a physical path a caller can open.
 		if (storage) return null;
 		if (ref?.sessionFile) return ref.sessionFile;
@@ -559,6 +568,34 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 		return { ref, visible, root, storage };
 	}
 
+	#resolveCurrentUser(url: InternalUrl, index: number, context: ResolveContext | undefined): InternalResource {
+		const branch = context?.getSessionBranch?.();
+		if (!branch) {
+			throw new Error("history://current/user/<n> requires a bound live session branch");
+		}
+		const texts: string[] = [];
+		for (const entry of branch) {
+			if (entry.type !== "message" || entry.message.role !== "user" || entry.message.synthetic) continue;
+			texts.push(textContent(entry.message.content, "\n"));
+		}
+		const content = texts[index > 0 ? index - 1 : texts.length + index];
+		if (content === undefined) {
+			throw new Error(
+				`history://current/user/${index}: this session has ${texts.length} user message${texts.length === 1 ? "" : "s"}`,
+			);
+		}
+		if (content === "") {
+			throw new Error(`history://current/user/${index}: that user message holds no text`);
+		}
+		return {
+			url: url.href,
+			content,
+			contentType: "text/plain",
+			size: Buffer.byteLength(content, "utf-8"),
+			notes: ["Source: caller-bound live session branch (exact user message text)"],
+		};
+	}
+
 	#resolveCurrentFull(url: InternalUrl, context: ResolveContext | undefined): InternalResource {
 		if (!context?.experimentalContextManagement) {
 			throw new Error(
@@ -601,7 +638,8 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 	}
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
 		const current = currentRoute(url);
-		if (current === "full") return this.#resolveCurrentFull(url, context);
+		if (current?.kind === "full") return this.#resolveCurrentFull(url, context);
+		if (current?.kind === "user") return this.#resolveCurrentUser(url, current.index, context);
 		const agentId = url.rawHost || url.hostname;
 		if (!agentId) {
 			const { visible, root, storage } = await this.#roster(context);
@@ -617,7 +655,7 @@ export class HistoryProtocolHandler implements ProtocolHandler {
 		const { ref, visible, root, storage } = await this.#lookup(agentId, context);
 		const reader = context?.session ? (context.session.getActiveModel?.() ?? null) : undefined;
 		// No agent is named `current`: the caller means its own session's history.
-		if (!ref && current === "bare") return this.#resolveCurrentFull(url, context);
+		if (!ref && current?.kind === "bare") return this.#resolveCurrentFull(url, context);
 		if (!ref) {
 			// A registry miss can still have a retained transcript in the caller's tree.
 			const retained = await this.#resolveRetained(url, agentId, root, storage, reader);

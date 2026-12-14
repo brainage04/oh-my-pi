@@ -5,7 +5,8 @@
  */
 import type { ToolSession } from "../tools";
 import { owningSessionId } from "../tools/session-id";
-import { getExperimentalContextSession } from "../tools/context-notes";
+import { resolveOwnedSessionManager } from "../tools/context-notes";
+import { ToolError } from "../tools/tool-errors";
 import type { MCPElicitHandler } from "../mcp/types";
 import type { LocalProtocolOptions } from "./local-protocol";
 import type { ResolveContext, WriteContext } from "./types";
@@ -58,7 +59,11 @@ export function sessionResolveContext(
 		sessionFile: session.getSessionFile() ?? undefined,
 		sessionStorage: session.sessionManager?.getStorage?.(),
 		experimentalContextManagement: cfgCompactionExperimentalContextManagement.get(session.settings) === true,
-		getSessionBranch: () => getExperimentalContextSession(session).getBranch(),
+		getSessionBranch: () => {
+			const manager = resolveOwnedSessionManager(session, "Session history");
+			if (typeof manager === "string") throw new ToolError(manager);
+			return manager.getBranch();
+		},
 		sessionId: owningSessionId(session),
 		agentRegistry: session.agentRegistry,
 		localProtocolOptions: contextLocalProtocolOptions(session),
