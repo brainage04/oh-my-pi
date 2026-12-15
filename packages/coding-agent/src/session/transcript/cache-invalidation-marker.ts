@@ -6,7 +6,7 @@ import type { Usage } from "@oh-my-pi/pi-ai";
  * contexts and providers below the cacheable-prefix floor, where a zero
  * `cacheRead` is expected rather than a reset.
  */
-const MIN_CACHE_FOOTPRINT = 2048;
+export const MIN_CACHE_FOOTPRINT = 2048;
 
 /** A prompt-cache invalidation detected from a turn's usage. */
 export interface CacheInvalidation {

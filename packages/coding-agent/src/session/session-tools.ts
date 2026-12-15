@@ -336,6 +336,8 @@ const SKILL_NOTICE_MESSAGE_TYPE = "skill-notice";
 
 /** Custom entry holding the digest of the base prompt the branch's primary model calls are built from. */
 const SYSTEM_PROMPT_DIGEST_CUSTOM_TYPE = "system-prompt-digest";
+export const CACHE_CONTEXT_TYPE = "cache-context";
+const processNonce = crypto.randomUUID();
 
 /**
  * Least time between two rediscoveries started by `skill://` names no loaded skill owns, so a typo
@@ -549,9 +551,9 @@ export class SessionTools {
 	 */
 	#restoredTranscript: { reply: AgentMessage; promptDigest: string } | undefined;
 	/** Base-prompt digest of the last primary model call, until its reply ends. */
-	#capturedPromptDigest: string | undefined;
-	/** Base-prompt digest each primary reply with provider output was produced under. */
-	readonly #replyPromptDigests = new WeakMap<AgentMessage, string>();
+	#capturedPrompt: { digest: string; context: string } | undefined;
+	readonly #replyPrompts = new WeakMap<AgentMessage, { digest: string; context: string }>();
+	#recordedContext: { branch: readonly SessionEntry[]; context: string } | undefined;
 	/**
 	 * Newest digest found in a branch view and how much of it was scanned. The
 	 * session manager's memoized view only grows in place, so a later read of
@@ -2026,7 +2028,13 @@ export class SessionTools {
 	recordPrimaryModelCall(prompt: string[]): void {
 		this.#restoredTranscript = undefined;
 		this.#restoredPromptHiddenSkillNames = undefined;
-		this.#capturedPromptDigest = systemPromptDigest(this.baseOfSystemPrompt(prompt));
+		const base = this.baseOfSystemPrompt(prompt);
+		const digest = systemPromptDigest(base);
+		const { tools } = this.#host.agent.state;
+		let roster = BigInt(tools.length);
+		for (const tool of tools) roster = Bun.hash.wyhash(tool.name, roster);
+		const effective = base === prompt ? digest : systemPromptDigest(prompt);
+		this.#capturedPrompt = { digest, context: `${processNonce}:${roster.toString(16)}:${effective}` };
 	}
 
 	/**
@@ -2036,17 +2044,17 @@ export class SessionTools {
 	 * so the replies before it keep their prompt.
 	 */
 	bindReplyToCapturedPrompt(reply: AgentMessage): void {
-		const digest = this.#capturedPromptDigest;
-		this.#capturedPromptDigest = undefined;
-		if (digest === undefined || reply.role !== "assistant") return;
+		const captured = this.#capturedPrompt;
+		this.#capturedPrompt = undefined;
+		if (!captured || reply.role !== "assistant") return;
 		if (reply.content.some(block => block.type !== "text" || block.text.length > 0)) {
-			this.#replyPromptDigests.set(reply, digest);
+			this.#replyPrompts.set(reply, captured);
 		}
 	}
 
 	/** Called when a run ends: a capture no reply consumed was never sent (a model-call gate refused it) and binds nothing. */
 	releaseCapturedPrompt(): void {
-		this.#capturedPromptDigest = undefined;
+		this.#capturedPrompt = undefined;
 	}
 
 	/**
@@ -2055,7 +2063,16 @@ export class SessionTools {
 	 * branch's, ahead of the reply so every path to the reply carries it.
 	 */
 	recordReplyPrompt(reply: AgentMessage): void {
-		this.recordPromptDigest(this.#replyPromptDigests.get(reply));
+		const captured = this.#replyPrompts.get(reply);
+		if (!captured) return;
+		this.recordPromptDigest(captured.digest);
+		const manager = this.#host.sessionManager;
+		const branch = manager.getBranchView();
+		const { context } = captured;
+		if (this.#recordedContext?.branch === branch && this.#recordedContext.context === context) return;
+		const last = branch.findLast(entry => entry.type === "custom" && entry.customType === CACHE_CONTEXT_TYPE);
+		if (last?.type !== "custom" || last.data !== context) manager.appendCustomEntry(CACHE_CONTEXT_TYPE, context);
+		this.#recordedContext = { branch, context };
 	}
 
 	/** Records `digest` on the current branch unless it is already the branch's newest record. */
@@ -2069,6 +2086,7 @@ export class SessionTools {
 	releaseRestoredTranscript(): void {
 		this.#restoredTranscript = undefined;
 		this.#recordedDigestScan = undefined;
+		this.#recordedContext = undefined;
 	}
 
 	/**
@@ -2088,7 +2106,7 @@ export class SessionTools {
 			return "free";
 		}
 		const latest = this.#latestReply();
-		if (latest === undefined) return this.#capturedPromptDigest === undefined ? "free" : "frozen";
+		if (latest === undefined) return this.#capturedPrompt === undefined ? "free" : "frozen";
 		return latest === this.#restoredTranscript?.reply ? this.#restoredTranscript : "frozen";
 	}
 
