@@ -191,17 +191,36 @@ export function startCompletionProbe(options: CompletionProbeOptions): void {
 	let step = 0;
 	let timer: NodeJS.Timeout | undefined;
 	let previous: { percent: number; stage?: string; at: number } | undefined;
+	let reusable: { session: AgentSession; leaf: string } | undefined;
+	let unsubscribe: (() => void) | undefined;
+	const invalidate = () => {
+		reusable = undefined;
+		unsubscribe?.();
+		unsubscribe = undefined;
+	};
 	const probe = async (): Promise<void> => {
 		const session = options.session();
+		const candidate = reusable;
+		invalidate();
 		if (!session?.isStreaming || signal.aborted) return;
 		try {
+			const inflight = inflightToolCalls(session);
+			// Consume at most one tick. A silent tool can still be doing work outside the session.
+			if (
+				candidate?.session === session &&
+				candidate.leaf === session.sessionManager.getLeafId() &&
+				!inflight.length
+			)
+				return;
+			unsubscribe = session.subscribe(invalidate);
+			let usageLeaf: string | undefined;
 			const usageOwner = {
 				sessionId: session.sessionManager.getSessionId(),
 				parentId: session.sessionManager.getLeafId(),
 			};
 			const { replyText, assistantMessage } = await session.runEphemeralTurn({
 				promptText: prompt.render(completionProbePrompt, {
-					inflight: inflightToolCalls(session),
+					inflight,
 					previous: previous && {
 						percent: previous.percent,
 						stage: previous.stage,
@@ -211,7 +230,7 @@ export function startCompletionProbe(options: CompletionProbeOptions): void {
 				signal,
 				onUsage: message => {
 					if (!message.usage) return;
-					session.sessionManager.appendModelUsage(
+					usageLeaf = session.sessionManager.appendModelUsage(
 						{
 							purpose: "task-completion-probe",
 							api: message.api,
@@ -237,12 +256,25 @@ export function startCompletionProbe(options: CompletionProbeOptions): void {
 			}
 			previous = { percent: estimate.percent, stage: estimate.stage, at: Date.now() };
 			options.onEstimate(estimate, assistantMessage.usage?.cost?.total ?? 0);
+			if (
+				unsubscribe !== undefined &&
+				usageLeaf &&
+				!inflight.length &&
+				estimate.stage &&
+				!estimate.watch &&
+				estimate.percent < 100 &&
+				assistantMessage.stopReason === "stop"
+			) {
+				reusable = { session, leaf: usageLeaf };
+			}
 		} catch (error) {
 			if (!signal.aborted) {
 				logger.debug("Subagent completion probe failed", {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
+		} finally {
+			if (!reusable) invalidate();
 		}
 	};
 	const schedule = (): void => {
@@ -254,5 +286,12 @@ export function startCompletionProbe(options: CompletionProbeOptions): void {
 		timer.unref?.();
 	};
 	schedule();
-	signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+	signal.addEventListener(
+		"abort",
+		() => {
+			clearTimeout(timer);
+			invalidate();
+		},
+		{ once: true },
+	);
 }
