@@ -8,6 +8,7 @@ let contentSettingsCalls: string[];
 let confirmed: boolean | undefined;
 let removed: number[];
 let createdUrls: unknown[];
+let pendingUrl: string | undefined;
 
 beforeEach(() => {
 	restoreChrome = preserveChrome();
@@ -16,6 +17,7 @@ beforeEach(() => {
 	confirmed = true;
 	removed = [];
 	createdUrls = [];
+	pendingUrl = undefined;
 	let nextTabId = 10;
 	const tab = (tabId: number, properties: Record<string, unknown> = {}) => ({
 		id: tabId,
@@ -38,7 +40,7 @@ beforeEach(() => {
 			remove: async (tabId: number) => removed.push(tabId),
 			update: async (tabId: number, properties: Record<string, unknown>) => {
 				updates.push({ tabId, properties });
-				return { ...tab(tabId, properties), mutedInfo: { muted: confirmed } };
+				return { ...tab(tabId, properties), pendingUrl, mutedInfo: { muted: confirmed } };
 			},
 		},
 		tabGroups: { TAB_GROUP_ID_NONE: -1 },
@@ -75,6 +77,14 @@ it("mutes a created relay tab by tab id unless audio was requested, never throug
 	expect(audible).not.toHaveProperty("muted");
 	expect(updates).toEqual([]);
 	expect(contentSettingsCalls).toEqual([]);
+});
+
+it("preserves a blank staging marker without navigating the loading blank tab a second time", async () => {
+	pendingUrl = "about:blank#agy-create-probe";
+	const result = await runRelayRpc({ op: "createTab", url: pendingUrl, active: false }, { open: true });
+	expect(result).toMatchObject({ tab: { url: pendingUrl }, muted: true });
+	expect(createdUrls).toEqual([pendingUrl]);
+	expect(updates).toEqual([{ tabId: 10, properties: { muted: true } }]);
 });
 
 it.each([false, undefined])("closes the blank tab without navigating when Chrome reports muted=%s", async state => {
