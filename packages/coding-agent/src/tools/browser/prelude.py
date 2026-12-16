@@ -656,6 +656,7 @@ def _make_browser():
             headed=None,
             timeout=None,
             persist=None,
+            audio=None,
         ):
             """Open or attach to a browser tab and return its handle."""
             if name is not None:
@@ -679,6 +680,7 @@ def _make_browser():
                     "headed": headed,
                     "timeout": timeout,
                     "persist": persist,
+                    "audio": audio,
                 },
             )
             opened_name = details.get("name")

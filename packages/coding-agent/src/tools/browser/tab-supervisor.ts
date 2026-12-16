@@ -2195,7 +2195,14 @@ export async function releaseRelayTabsForOwner(ownerId: string, opts: ReleaseTab
 	for (const name of names) {
 		const tab = tabs.get(name);
 		if (!tab || tab.ownerSessionId !== ownerId || tab.kindTag !== "relay" || tab.persist === true) continue;
-		if (await releaseTab(name, { ...opts, keepPage: false })) count++;
+		try {
+			if (await releaseTab(name, { ...opts, keepPage: false })) count++;
+		} catch (error) {
+			logger.debug("Failed to close relay browser tab at run end; continuing", {
+				name,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 	return count;
 }

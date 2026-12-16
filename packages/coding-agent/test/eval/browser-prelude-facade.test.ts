@@ -446,7 +446,7 @@ describe("browser facade in real Eval runtimes", () => {
 				"await tab.ariaSnapshot(None)",
 				"await tab.close()",
 				// #8246: open timeout and persist travel side by side.
-				'opts = await browser.open(name="py-opts", timeout=7, persist=True)',
+				'opts = await browser.open(name="py-opts", timeout=7, persist=True, audio=True)',
 			].join("\n"),
 			{
 				cwd: process.cwd(),
@@ -479,7 +479,7 @@ describe("browser facade in real Eval runtimes", () => {
 		]);
 		expect(calls).toContainEqual({ action: "run", name: "real-py", code: "return 42;", timeout: 2 });
 		expect(calls).toContainEqual({ action: "open", name: "real-py" });
-		expect(calls).toContainEqual({ action: "open", name: "py-opts", timeout: 7, persist: true });
+		expect(calls).toContainEqual({ action: "open", name: "py-opts", timeout: 7, persist: true, audio: true });
 	});
 
 	it("keeps text a cell enters out of the status events the session keeps", async () => {

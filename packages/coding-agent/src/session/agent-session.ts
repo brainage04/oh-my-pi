@@ -7262,7 +7262,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		const end = this.#loopEnd;
 		this.#closeRun();
-		void this.#closeOwnedRelayTabs();
 		void this.#emitSessionEvent(end.event).catch(error =>
 			logger.warn("agent_end session event emission failed", { error: String(error) }),
 		);
@@ -7294,6 +7293,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const ended = this.#runEnded;
 		this.#runEnded = undefined;
 		ended?.resolve();
+		if (!this.#isDisposed) void this.#closeOwnedRelayTabs();
 	}
 
 	/** @returns true when a hidden session_stop continuation turn was scheduled. */
