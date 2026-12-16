@@ -5,11 +5,17 @@ import { preserveChrome } from "./helpers/Ubrowserrel1";
 let restoreChrome: () => void;
 let updates: Array<{ tabId: number; properties: Record<string, unknown> }>;
 let contentSettingsCalls: string[];
+let confirmed: boolean | undefined;
+let removed: number[];
+let createdUrls: unknown[];
 
 beforeEach(() => {
 	restoreChrome = preserveChrome();
 	updates = [];
 	contentSettingsCalls = [];
+	confirmed = true;
+	removed = [];
+	createdUrls = [];
 	let nextTabId = 10;
 	const tab = (tabId: number, properties: Record<string, unknown> = {}) => ({
 		id: tabId,
@@ -24,12 +30,18 @@ beforeEach(() => {
 	});
 	Reflect.set(globalThis, "chrome", {
 		tabs: {
-			create: async (properties: Record<string, unknown>) => tab(nextTabId++, properties),
+			create: async (properties: Record<string, unknown>) => {
+				createdUrls.push(properties.url);
+				return tab(nextTabId++, properties);
+			},
+			get: async (tabId: number) => tab(tabId),
+			remove: async (tabId: number) => removed.push(tabId),
 			update: async (tabId: number, properties: Record<string, unknown>) => {
 				updates.push({ tabId, properties });
-				return tab(tabId, properties);
+				return { ...tab(tabId, properties), mutedInfo: { muted: confirmed } };
 			},
 		},
+		tabGroups: { TAB_GROUP_ID_NONE: -1 },
 		contentSettings: {
 			set: async (details: unknown) => {
 				contentSettingsCalls.push(`set:${JSON.stringify(details)}`);
@@ -48,16 +60,27 @@ afterEach(() => restoreChrome());
 
 it("mutes a created relay tab by tab id unless audio was requested, never through contentSettings", async () => {
 	const origin = { open: true };
-	const muted = (await runRelayRpc({ op: "createTab", url: "https://example.com/" }, origin)) as {
-		tab: { tabId: number };
-	};
-	expect(updates).toEqual([{ tabId: muted.tab.tabId, properties: { muted: true } }]);
+	const url = "https://example.com/";
+	const muted = await runRelayRpc({ op: "createTab", url }, origin);
+	expect(createdUrls).toEqual(["about:blank"]);
+	expect(muted).toMatchObject({ tab: { tabId: 10 }, muted: true });
+	expect(updates).toEqual([
+		{ tabId: 10, properties: { muted: true } },
+		{ tabId: 10, properties: { url } },
+	]);
 
 	updates = [];
-	const audible = (await runRelayRpc({ op: "createTab", url: "https://example.com/", audio: true }, origin)) as {
-		tab: { tabId: number };
-	};
-	expect(audible.tab.tabId).not.toBe(muted.tab.tabId);
+	const audible = await runRelayRpc({ op: "createTab", url, audio: true }, origin);
+	expect(audible).toMatchObject({ tab: { tabId: 11, url } });
+	expect(audible).not.toHaveProperty("muted");
 	expect(updates).toEqual([]);
 	expect(contentSettingsCalls).toEqual([]);
+});
+
+it.each([false, undefined])("closes the blank tab without navigating when Chrome reports muted=%s", async state => {
+	confirmed = state;
+	await expect(runRelayRpc({ op: "createTab", url: "https://example.com/" }, { open: true })).rejects.toThrow(/mute/);
+	expect(createdUrls).toEqual(["about:blank"]);
+	expect(updates).toEqual([{ tabId: 10, properties: { muted: true } }]);
+	expect(removed).toEqual([10]);
 });
