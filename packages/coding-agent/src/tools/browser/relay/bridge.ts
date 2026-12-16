@@ -1988,7 +1988,7 @@ export class RelayBridge {
 							});
 						});
 					},
-				)) as { tab: TabSnapshot };
+				)) as { tab: TabSnapshot; muted?: boolean };
 				this.#onTabUpsert(result.tab, inst.instanceId);
 				// The client left while Chrome created the tab (omp gave up on a slow open), so nobody
 				// can learn its id to close it later: close it now instead of leaving it in the user's browser.
@@ -2013,7 +2013,10 @@ export class RelayBridge {
 					this.#replyError(conn, msg, `Chrome refused to attach to the new tab: ${reason}`);
 					return;
 				}
-				this.#reply(conn, msg, { targetId: pageTargetIdFromKey(createdKey) });
+				this.#reply(conn, msg, {
+					targetId: pageTargetIdFromKey(createdKey),
+					...(result.muted === true ? { muted: true } : {}),
+				});
 				return;
 			}
 			case "OMP.navigateTab": {
