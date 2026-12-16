@@ -702,24 +702,53 @@ export function dedupeRelayTargets<T extends { targets: Array<{ id: string; targ
 	}));
 }
 
+/** Error for a URL/title substring that names more than one live page; an exact target id selects one page. */
+function ambiguousTargetError(
+	matcher: string,
+	candidates: ReadonlyArray<{ id: string; url: string; title: string }>,
+): ToolError {
+	const pages = candidates.map(page => `- ${page.id}  ${page.title || "(untitled)"}  ${page.url}`).join("\n");
+	return new ToolError(
+		`Target ${JSON.stringify(matcher)} matches ${candidates.length} live pages. Pass the target id:\n${pages}`,
+	);
+}
+
 /**
- * The first relay in `cdpUrls` whose Chrome has an adoptable page matching `matcher` (a target id, a URL or a title
- * substring, as `target` takes one), or null when none lists one. Discarded and internal pages do not count: the
- * listing hides them, and a match there would send the open to a relay that then refuses the page. A relay that
- * does not answer is passed over.
+ * The relay in `cdpUrls` whose Chrome has the adoptable page matching `matcher` (a target id, a URL or a title
+ * substring, as `target` takes one), or null when none lists one. An exact target id wins; a URL or title substring
+ * matching more than one live page fails with each candidate's id, URL and title. Discarded and internal pages do
+ * not count: the listing hides them, and a match there would send the open to a relay that then refuses the page. A
+ * relay that does not answer is passed over.
  */
 export async function findRelayForTarget(
 	cdpUrls: readonly string[],
 	matcher: string,
 	signal?: AbortSignal,
 ): Promise<string | null> {
-	const listings = await Promise.all(cdpUrls.map(cdpUrl => fetchRelayEntries(cdpUrl, signal)));
-	const index = listings.findIndex(entries =>
-		entries?.some(
-			entry => entry.type === "page" && isAdoptableRelayEntry(entry) && relayEntryMatches(entry, matcher),
-		),
+	const listings = await Promise.all(
+		cdpUrls.map(async cdpUrl => ({ cdpUrl, entries: await fetchRelayEntries(cdpUrl, signal) })),
 	);
-	return index < 0 ? null : (cdpUrls[index] ?? null);
+	const candidates: Array<{ cdpUrl: string; entry: RelayJsonEntry }> = [];
+	const seen = new Set<string>();
+	for (const { cdpUrl, entries } of listings) {
+		if (!entries) continue;
+		for (const entry of entries) {
+			if (entry.type !== "page" || !isAdoptableRelayEntry(entry)) continue;
+			if (entry.id === matcher) return cdpUrl;
+			if (!relayEntryMatches(entry, matcher)) continue;
+			if (entry.id) {
+				if (seen.has(entry.id)) continue;
+				seen.add(entry.id);
+			}
+			candidates.push({ cdpUrl, entry });
+		}
+	}
+	if (candidates.length > 1)
+		throw ambiguousTargetError(
+			matcher,
+			candidates.map(candidate => candidate.entry),
+		);
+	return candidates[0]?.cdpUrl ?? null;
 }
 
 function relayEntryMatches(entry: RelayJsonEntry, matcher: string): boolean {
@@ -735,7 +764,8 @@ function selectRelayEntry(entries: RelayJsonEntry[], options: PickTargetOptions)
 		const exact = entries.find(e => e.id === matcher);
 		const hits = exact ? [exact] : entries.filter(e => relayEntryMatches(e, matcher));
 		const live = hits.filter(e => e.discarded !== "true");
-		if (live.length > 0) return live[0]!;
+		if (live.length === 1) return live[0]!;
+		if (live.length > 1) throw ambiguousTargetError(matcher, live);
 		if (hits.length > 0) {
 			throw new ToolError(
 				`The tab matching ${JSON.stringify(options.matcher)} was discarded by Chrome. Click it to reload, then retry.`,
@@ -909,8 +939,9 @@ async function pickPageFromList(pages: Page[], options: PickTargetOptions): Prom
 		const exact = enriched.find(p => p.id === options.matcher);
 		if (exact) return exact.page;
 		const needle = options.matcher.toLowerCase();
-		const hit = enriched.find(p => p.url.toLowerCase().includes(needle) || p.title.toLowerCase().includes(needle));
-		if (hit) return hit.page;
+		const hits = enriched.filter(p => p.url.toLowerCase().includes(needle) || p.title.toLowerCase().includes(needle));
+		if (hits.length === 1) return hits[0]!.page;
+		if (hits.length > 1) throw ambiguousTargetError(options.matcher, hits);
 		const summary = enriched.map(p => `- ${p.id}  ${p.title || "(untitled)"}  ${p.url}`).join("\n");
 		throw new ToolError(`No page target matched ${JSON.stringify(options.matcher)}. Available pages:\n${summary}`);
 	}

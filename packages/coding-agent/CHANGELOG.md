@@ -15,6 +15,7 @@
 - HTML exports embed the viewer generated with this fork.
 - A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
 - Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
+- `browser.open({ target })` fails when a URL or title substring matches more than one live page, listing each page's target id, URL and title. omp closes relay tabs it opened when a prompt run ends unless `persist: true`. New relay tabs start muted unless `audio: true`.
 
 ## [19.6.0] - 2026-12-12
 

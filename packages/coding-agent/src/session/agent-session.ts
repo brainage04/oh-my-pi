@@ -313,6 +313,7 @@ import {
 	demotePersistTabsForOwner,
 	freezeTabsForOwner,
 	releaseIdleTabsForOwner,
+	releaseRelayTabsForOwner,
 	releaseTabsForOwner,
 } from "../tools/browser/tab-supervisor";
 import type { CheckpointState, CompletedRewindState } from "../tools/checkpoint";
@@ -791,6 +792,7 @@ const cfgWorkspacePromptInputs = combine({
 
 const PLAN_MODE_REMINDER_MAX = 3;
 const POST_PROMPT_DRAIN_TIMEOUT_MS = 5_000;
+const RELAY_RUN_END_CLEANUP_TIMEOUT_MS = 3_000;
 /**
  * How long an idle session collects background deliveries (job results, notices, IRC messages)
  * before the turn that delivers them starts, so a burst arriving together takes one turn.
@@ -7260,6 +7262,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		const end = this.#loopEnd;
 		this.#closeRun();
+		void this.#closeOwnedRelayTabs();
 		void this.#emitSessionEvent(end.event).catch(error =>
 			logger.warn("agent_end session event emission failed", { error: String(error) }),
 		);
@@ -8143,6 +8146,27 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (!ownerId || demotePersistTabsForOwner(ownerId) === 0) return;
 		const idleSec = cfgBrowserIdleCloseSec.get(this.settings);
 		if (idleSec > 0) armIdleCloseForOwner(ownerId, idleSec * 1000);
+	}
+
+	/**
+	 * Closes the relay tabs this session opened when its prompt run ends. Borrowed user pages only detach and
+	 * `persist` tabs stay live for the next run. Best-effort: never throws, so run settle cannot break event flow.
+	 */
+	async #closeOwnedRelayTabs(): Promise<void> {
+		const ownerId = this.#eval.getKernelOwnerId();
+		if (!ownerId) return;
+		try {
+			const released = await withTimeout(
+				releaseRelayTabsForOwner(ownerId, { kill: false }),
+				RELAY_RUN_END_CLEANUP_TIMEOUT_MS,
+				"Timed out closing owned relay browser tabs at run end",
+			);
+			if (released > 0) {
+				logger.debug("Closed owned relay browser tabs at run end", { ownerId, released });
+			}
+		} catch (error) {
+			logger.warn("Failed to close owned relay browser tabs at run end", { error: String(error) });
+		}
 	}
 
 	/**

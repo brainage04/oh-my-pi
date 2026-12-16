@@ -6,7 +6,7 @@ Drive real browser tabs; start with `const tab = await browser.open({ name, url 
 - `timeout`: seconds on `open`/`close`/`run` (default 30, 1–300, capped by `tools.maxTimeout`); ms on `waitFor*`. Direct helpers and `run` without `timeout` inherit the Eval cell's `timeout` when longer — raise cell `timeout` for long page work.
 
 ```
-await browser.open({name, url, app, argv, target, viewport, wait_until, dialogs, allowed_domains, init_scripts, downloads, user_agent, insecure, headed, timeout, persist}) → BrowserTab
+await browser.open({name, url, app, argv, target, viewport, wait_until, dialogs, allowed_domains, init_scripts, downloads, user_agent, insecure, headed, timeout, persist, audio}) → BrowserTab
 browser.tab(name) → handle of an already-open tab (sync; never opens)
 await browser.tabs() → managed tabs
 await browser.targets({app?, timeout?}) → [{target, title, url, …}]
@@ -100,7 +100,7 @@ selectors: CSS, or aria/… text/… xpath/… pierce/… label/… placeholder/
 - `app`: `"relay"` (user's Chrome), `"tern"`, `"webkit"`, `"chromium"` (managed), `"own"` (omp's own; skips relay/CDP/Tern/cmux), `"auto"` (default order without relay), a CDP/relay URL (`http://127.0.0.1:9222`), or an executable path (uses omp profile unless `argv` passes `--user-data-dir`).
 - `targets({app?})` lists adoptable pages/Tern blocks; pass a returned `target`, NEVER guess. `headed`: show/hide window per open (WebKit toggles live where viewer exists; elsewhere Chromium). `insecure`: per-tab TLS bypass.
 - WebKit: sees a visible focused window with no automation flag; `target` unsupported. Core ops are engine-native; `route`, `emulate` (`geolocation`/`locale`/`offline`), `vitals`, `reactEnable`, `init_scripts`, recording cursor overlay, and persistent `evaluate` changes inject into page world — AVOID on fingerprinting sites.
-- Relay (`app: "relay"`): no `target` opens a background tab (`url` navigates it); `target` borrows an existing tab by URL/title substring; reopening a name you or a parent opened keeps it. Multi-profile: `targets()` lists all running relays; pass a relay URL in `app` to pin one.
+- Relay (`app: "relay"`): no `target` opens a background tab (`url` navigates it) and starts muted unless `audio: true`. `target` borrows an existing tab by URL/title substring or exact target id. A substring matching more than one live page fails listing each page's target id, URL and title, so pass its target id. Reopening a name you or a parent opened keeps it. Multi-profile: `targets()` lists all running relays, and passing a relay URL in `app` pins one.
 {% if x11Guidance %}
 {{ x11Guidance }}
 {% endif %}
@@ -114,7 +114,7 @@ selectors: CSS, or aria/… text/… xpath/… pierce/… label/… placeholder/
 - `close()` closes omp-opened pages and releases borrowed/adopted tabs without closing them; `close({all: true})` releases only your tabs.
 - `kill: true` stops only browser processes this session spawned.
 - Idle non-relay tabs auto-freeze at turn settle and close on idle timeout; pass `persist: true` to keep one live across turns.
-- Relay tabs never freeze; omp-opened relay tabs close on session end unless `persist: true` (leaves tab in user's Chrome — pass ONLY for pages left for the user).
+- Relay tabs never freeze. omp-opened relay tabs close when the run ends unless `persist: true`, which keeps the tab in the user's Chrome, so pass `persist: true` only for pages left for the user. Borrowed tabs detach without closing.
 </instruction>
 
 <examples>

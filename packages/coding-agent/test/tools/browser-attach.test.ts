@@ -1137,6 +1137,10 @@ describe("pickElectronTarget relay path", () => {
 		relayTab("PAGE_A", "Cart", "https://x.test/cart/a"),
 		relayTab("PAGE_B", "Cart", "https://x.test/cart/b"),
 	];
+	const SAME_URL = [
+		relayTab("PAGE_DUP_A", "Same", "https://x.test/same"),
+		relayTab("PAGE_DUP_B", "Same", "https://x.test/same"),
+	];
 	// PAGE_2's id appears in PAGE_1's URL.
 	const ID_IN_URL = [
 		relayTab("PAGE_1", "First", "https://x.test/PAGE_2"),
@@ -1155,18 +1159,18 @@ describe("pickElectronTarget relay path", () => {
 			untouched: ["PAGE12"],
 		},
 		{
-			name: "chooses the first of two live matching tabs",
-			entries: CARTS,
-			matcher: "cart",
-			picked: "PAGE_A",
-			untouched: ["PAGE_B"],
-		},
-		{
 			name: "adopts an exact relay id before a URL substring",
 			entries: ID_IN_URL,
 			matcher: "PAGE_2",
 			picked: "PAGE_2",
 			untouched: ["PAGE_1"],
+		},
+		{
+			name: "adopts an exact relay id among pages sharing a URL",
+			entries: SAME_URL,
+			matcher: "PAGE_DUP_B",
+			picked: "PAGE_DUP_B",
+			untouched: ["PAGE_DUP_A"],
 		},
 		{ name: "skips an active service worker page", entries: SW_TABS, picked: "PAGE_B", untouched: ["PAGE_A"] },
 		{
@@ -1222,11 +1226,26 @@ describe("pickElectronTarget relay path", () => {
 			matcher: "PAGE_2",
 			picked: "PAGE_2",
 		},
+		{
+			name: "direct: adopts an exact target id among pages sharing a URL",
+			direct: true,
+			targets: SAME_URL,
+			matcher: "PAGE_DUP_B",
+			picked: "PAGE_DUP_B",
+			untouched: ["PAGE_DUP_A"],
+		},
 	])("$name", async row => {
 		expect(await pick(row)).toEqual({ id: row.picked });
 	});
 
 	it.each<RelayCase & { error: string | RegExp }>([
+		{
+			name: "fails when a URL target matches two live relay pages",
+			entries: SAME_URL,
+			matcher: "https://x.test/same",
+			error: /matches 2 live pages\. Pass the target id:\n- PAGE_DUP_A  Same  https:\/\/x\.test\/same\n- PAGE_DUP_B  Same  https:\/\/x\.test\/same/,
+			untouched: ["PAGE_DUP_A", "PAGE_DUP_B"],
+		},
 		{
 			name: "does not adopt another relay tab when an exact id names a discarded tab",
 			entries: [ID_IN_URL[0]!, relayTab("PAGE_2", "", "about:blank", { discarded: true })],
@@ -1253,6 +1272,13 @@ describe("pickElectronTarget relay path", () => {
 			unreadable: "PAGE_A",
 			matcher: "cart",
 			error: /tab.*not ready/i,
+		},
+		{
+			name: "direct: fails when a URL target matches two live pages",
+			direct: true,
+			targets: SAME_URL,
+			matcher: "https://x.test/same",
+			error: /matches 2 live pages\. Pass the target id:\n- PAGE_DUP_A  Same  https:\/\/x\.test\/same\n- PAGE_DUP_B  Same  https:\/\/x\.test\/same/,
 		},
 		{
 			name: "fails at once with recovery guidance when a connected relay lists no eligible tabs",

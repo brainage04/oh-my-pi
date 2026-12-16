@@ -40,6 +40,7 @@ export async function runRelayRpc(request: RelayRpcRequest, origin: RelayLink): 
 			const tab = await chrome.tabs.create({ url: request.url, active: request.active ?? true });
 			const snap = snapshot(tab);
 			if (!snap) throw new Error("created tab has no id");
+			if (request.audio !== true) await chrome.tabs.update(snap.tabId, { muted: true });
 			// The relay failed this call when its link ended, so nobody learns this tab's id to close it later.
 			if (!origin.open) void removeTab(snap.tabId).catch(() => {});
 			return { tab: snap };

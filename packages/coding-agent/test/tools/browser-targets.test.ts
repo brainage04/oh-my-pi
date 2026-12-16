@@ -534,6 +534,23 @@ describe("browser targets with a relay per Chrome profile", () => {
 		}
 	}, 20_000);
 
+	it("fails when a target substring matches pages in more than one relay", async () => {
+		const relays = await startRelayProfiles(
+			[snapshot(1, { url: "https://mail.example/a", title: "Mail" })],
+			[snapshot(2, { url: "https://mail.example/b", title: "Mail" })],
+		);
+		try {
+			const failure = await findRelayForTarget([relays.newer, relays.older], "mail").catch(error => error);
+			if (!(failure instanceof Error)) throw new Error("Expected an ambiguity error");
+			expect(failure.message).toContain("matches 2 live pages");
+			expect(failure.message).toContain("https://mail.example/a");
+			expect(failure.message).toContain("https://mail.example/b");
+			expect(failure.message).toContain("Pass the target id");
+		} finally {
+			await relays.cleanup();
+		}
+	}, 20_000);
+
 	it("adopts the live page when an earlier relay's match is discarded or internal", async () => {
 		const relays = await startRelayProfiles(
 			[

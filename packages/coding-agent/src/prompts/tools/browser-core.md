@@ -2,12 +2,15 @@ Drive real Chromium tabs from JavaScript or Python Eval with the global `browser
 
 <instruction>
 - Static content? Use `read`. Use `browser` for JavaScript execution, authenticated sessions, and interactive actions.
-- `await browser.open({name?, url?, app?, target?, timeout?, persist?})` returns a `BrowserTab`;
-  `browser.tab(name)` returns an open one; `await browser.tabs()` lists them;
-  `await browser.targets({app?})` lists pages `target` can adopt;
+- `await browser.open({name?, url?, app?, target?, timeout?, persist?, audio?})` returns a `BrowserTab`.
+  `browser.tab(name)` returns an open one, and `await browser.tabs()` lists them.
+  `await browser.targets({app?})` lists pages `target` can adopt.
   `await browser.close({name?, all?})` releases tabs. Python takes the same names as keyword arguments.
-- Relay tabs omp opened close when the session ends. For a page you leave open for the user, pass `persist: true` to `open`;
-  for a tab already open, call `browser.open({ name, persist: true })` again with its name.
+- Relay tabs omp opened start muted unless `audio: true`, and close when the run ends unless `persist: true`.
+  For a page you leave open for the user, pass `persist: true` to `open`.
+  For a tab already open, call `browser.open({ name, persist: true })` again with its name.
+  A `target` substring matching several live pages fails listing each page's target id, URL and title.
+  Pass its target id.
 - `open`, `close`, and `run` take `timeout` in seconds; `waitFor*` helpers take it in milliseconds.
 - Tab helpers:
   - Navigation: `url`, `title`, `goto`, `back`, `forward`, `reload`.

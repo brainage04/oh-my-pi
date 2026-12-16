@@ -130,6 +130,7 @@ const browserSchema = type({
 	"persist?": type("boolean").describe(
 		"keep tab live across turn settle and idle close; on a relay tab omp opened, keep it open after the session ends",
 	),
+	"audio?": type("boolean").describe("let a relay tab omp opens play sound (relay tabs start muted unless true)"),
 	"dialog?": type("string").describe("answerChromeDialog: the popup id browser.chromeDialogs() listed"),
 	"button?": type("string").describe("answerChromeDialog: the button to press, or 'Escape'"),
 	"origin?": type("string").describe("allowDownloads: the site (origin or URL) that may download several files"),
@@ -808,6 +809,7 @@ async function openOnKind(
 					// Omitted stays undefined: creation defaults it to false
 					// while reuse by the owner leaves a set value alone.
 					persist: params.persist,
+					audio: params.audio,
 				}),
 			);
 		} catch (error) {

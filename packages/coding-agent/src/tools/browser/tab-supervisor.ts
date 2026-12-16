@@ -278,6 +278,8 @@ export interface AcquireTabOptions {
 	 * branches keep them, and only a relay page outlives them.
 	 */
 	persist?: boolean;
+	/** Let a relay tab omp opens play audio; relay tabs start muted unless true. */
+	audio?: boolean;
 }
 
 export interface AcquireTabResult {
@@ -2180,6 +2182,24 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 	return wasAlive && tab.ownsPage && !closesPage ? "kept" : "released";
 }
 
+/**
+ * Release a session's relay tabs when its prompt run ends: omp-opened pages close by target id, borrowed user pages
+ * only detach (their Chrome tab stays open), and `persist` tabs stay live for the next run.
+ */
+export async function releaseRelayTabsForOwner(ownerId: string, opts: ReleaseTabOptions = {}): Promise<number> {
+	if (!ownerId) return 0;
+	const names = [...tabs.values()]
+		.filter(tab => tab.ownerSessionId === ownerId && tab.kindTag === "relay" && tab.persist !== true)
+		.map(tab => tab.name);
+	let count = 0;
+	for (const name of names) {
+		const tab = tabs.get(name);
+		if (!tab || tab.ownerSessionId !== ownerId || tab.kindTag !== "relay" || tab.persist === true) continue;
+		if (await releaseTab(name, { ...opts, keepPage: false })) count++;
+	}
+	return count;
+}
+
 export async function releaseAllTabs(opts: ReleaseTabOptions = {}): Promise<number> {
 	const names = [...tabs.keys()];
 	let count = 0;
@@ -2654,7 +2674,11 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 	if (browser.kind.kind === "relay" && !opts.target) {
 		// A relay open without a target gets its own background tab, leaving the user's
 		// selected tab alone, in the browser of the tab omp used last on this relay.
-		page = { kind: "create", nearTargetId: lastUsedTargetOn(browser) };
+		page = {
+			kind: "create",
+			nearTargetId: lastUsedTargetOn(browser),
+			...(opts.audio === true ? { audio: true } : {}),
+		};
 	} else if (
 		!opts.target &&
 		(browser.kind.kind === "connected" ||
