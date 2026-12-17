@@ -520,6 +520,14 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 					await releaseTab(name);
 				}
 			}
+			confirmation = true;
+			const name = `confirmed-${process.pid}`;
+			try {
+				await runInContext(`browser.open({ name: ${JSON.stringify(name)}, app, url })`, context);
+				expect(requests).toContain(site.url.href);
+			} finally {
+				await releaseTab(name);
+			}
 		});
 	}, 60_000);
 
