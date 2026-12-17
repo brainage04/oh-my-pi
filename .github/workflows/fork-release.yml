@@ -74,7 +74,7 @@ jobs:
              # action would otherwise create it with GITHUB_TOKEN, which cannot create a tag at a
              # commit that changes workflow files, and an existing tag on another commit would
              # get this build's assets attached to it.
-             existing="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)"
+             existing="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)" # missing tag is handled below
              if [ -z "$existing" ]; then
                echo "::error::tag '$tag' does not exist; push it at the commit to release first"
                exit 1
