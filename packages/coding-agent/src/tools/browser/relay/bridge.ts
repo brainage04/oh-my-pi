@@ -1972,16 +1972,23 @@ export class RelayBridge {
 				}
 				// CDP `background: true` creates the tab without selecting it; an extension that predates `active` ignores it.
 				const active = msg.params?.background === true ? false : undefined;
+				// `audio: true` lets the new tab play sound; absent keeps it muted.
+				const audio = msg.params?.audio === true;
 				// Chrome can still create the tab after the RPC timed out: close it then, since nobody learns its id.
-				const result = (await this.#rpc({ op: "createTab", url, active }, inst, RPC_TIMEOUT_MS, late => {
-					const tabId = (late as { tab: TabSnapshot }).tab.tabId;
-					this.#closeTab(tabKeyOf(inst.code, tabId), tabId, inst).catch(err => {
-						this.#log("late relay tab close waits for the next hello", {
-							tabId,
-							error: err instanceof Error ? err.message : String(err),
+				const result = (await this.#rpc(
+					{ op: "createTab", url, active, ...(audio ? { audio: true } : {}) },
+					inst,
+					RPC_TIMEOUT_MS,
+					late => {
+						const tabId = (late as { tab: TabSnapshot }).tab.tabId;
+						this.#closeTab(tabKeyOf(inst.code, tabId), tabId, inst).catch(err => {
+							this.#log("late relay tab close waits for the next hello", {
+								tabId,
+								error: err instanceof Error ? err.message : String(err),
+							});
 						});
-					});
-				})) as { tab: TabSnapshot };
+					},
+				)) as { tab: TabSnapshot; muted?: boolean };
 				this.#onTabUpsert(result.tab, inst.instanceId);
 				// The client left while Chrome created the tab (omp gave up on a slow open), so nobody
 				// can learn its id to close it later: close it now instead of leaving it in the user's browser.
@@ -2006,7 +2013,10 @@ export class RelayBridge {
 					this.#replyError(conn, msg, `Chrome refused to attach to the new tab: ${reason}`);
 					return;
 				}
-				this.#reply(conn, msg, { targetId: pageTargetIdFromKey(createdKey) });
+				this.#reply(conn, msg, {
+					targetId: pageTargetIdFromKey(createdKey),
+					...(result.muted === true ? { muted: true } : {}),
+				});
 				return;
 			}
 			case "OMP.navigateTab": {

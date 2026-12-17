@@ -4,6 +4,8 @@
 
 ### Fork patches
 
+- New relay tabs start muted unless `browser.open` receives `audio: true`. Borrowed tabs keep their sound settings.
+
 - Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
 - `omp --restore` skips a subagent whose parent already recorded its terminal task result.
 - Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).

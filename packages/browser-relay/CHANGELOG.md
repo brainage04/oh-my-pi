@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tabs the extension opens for a relay start muted by tab id unless the relay asks for audio. Adopted tabs are untouched.
+
 ## [19.6.0] - 2026-12-12
 
 ### Added
