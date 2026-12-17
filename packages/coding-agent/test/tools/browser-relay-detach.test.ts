@@ -183,6 +183,7 @@ class ChromeBackedExtension {
 				this.refuseAttach = undefined;
 				return this.#reply(id, {
 					result: {
+						...(message.audio === true ? {} : { muted: true }),
 						tab: {
 							tabId: TAB_ID,
 							url,
