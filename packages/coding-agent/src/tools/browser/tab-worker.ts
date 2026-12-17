@@ -1652,17 +1652,18 @@ function replyError(payload: RunErrorPayload): Error {
 
 async function createTrackedPage(
 	browser: Browser,
-	attach: { nearTargetId?: string } | undefined,
+	attach: { nearTargetId?: string; audio?: boolean } | undefined,
 	reportTarget: (targetId: string) => void,
 ): Promise<Page> {
 	let targetId: string;
 	if (attach) {
 		// Attached browsers may have no page or browser target yet. Create through
 		// the root CDP connection; the relay also uses nearTargetId to choose Chrome.
-		const params: Protocol.Target.CreateTargetRequest & { nearTargetId?: string } = {
+		const params: Protocol.Target.CreateTargetRequest & { nearTargetId?: string; audio?: boolean } = {
 			url: "about:blank",
 			background: true,
 			nearTargetId: attach.nearTargetId,
+			...(attach.audio === true ? { audio: true } : {}),
 		};
 		({ targetId } = await browserConnection(browser).send("Target.createTarget", params));
 		reportTarget(targetId);
@@ -2282,7 +2283,7 @@ export class WorkerCore {
 				// wedges, the supervisor can still close the created target.
 				const attach =
 					payload.mode === "attach" && payload.page.kind === "create"
-						? { nearTargetId: payload.page.nearTargetId }
+						? { nearTargetId: payload.page.nearTargetId, audio: payload.page.audio }
 						: undefined;
 				try {
 					this.#page = await createTrackedPage(this.#browser, attach, targetId => {

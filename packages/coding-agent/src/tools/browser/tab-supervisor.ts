@@ -277,6 +277,7 @@ export interface AcquireTabOptions {
 	 * branches keep them, and only a relay page outlives them.
 	 */
 	persist?: boolean;
+	audio?: boolean;
 }
 
 export interface AcquireTabResult {
@@ -2654,7 +2655,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 	if (browser.kind.kind === "relay" && !opts.target) {
 		// A relay open without a target gets its own background tab, leaving the user's
 		// selected tab alone, in the browser of the tab omp used last on this relay.
-		page = { kind: "create", nearTargetId: lastUsedTargetOn(browser) };
+		page = { kind: "create", nearTargetId: lastUsedTargetOn(browser), audio: opts.audio };
 	} else if (
 		!opts.target &&
 		(browser.kind.kind === "connected" ||

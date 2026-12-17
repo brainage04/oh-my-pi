@@ -37,12 +37,32 @@ export async function runRelayRpc(request: RelayRpcRequest, origin: RelayLink): 
 			return await sendToTab(request.tabId, origin, request.method, request.params, run);
 		}
 		case "createTab": {
-			const tab = await chrome.tabs.create({ url: request.url, active: request.active ?? true });
-			const snap = snapshot(tab);
-			if (!snap) throw new Error("created tab has no id");
-			// The relay failed this call when its link ended, so nobody learns this tab's id to close it later.
-			if (!origin.open) void removeTab(snap.tabId).catch(() => {});
-			return { tab: snap };
+			const mute = request.audio !== true;
+			const blank = request.url === "about:blank" || request.url.startsWith("about:blank#");
+			const url = mute && !blank ? "about:blank" : request.url;
+			const tab = await chrome.tabs.create({ url, active: request.active ?? true });
+			if (tab.id === undefined) throw new Error("created tab has no id");
+			try {
+				let current = tab;
+				if (mute) {
+					const muted = await chrome.tabs.update(tab.id, { muted: true });
+					if (!muted?.mutedInfo?.muted) throw new Error("Chrome did not confirm tab mute");
+					current = muted;
+					if (origin.open && !blank) {
+						const navigated = await chrome.tabs.update(tab.id, { url: request.url });
+						if (!navigated?.mutedInfo?.muted) throw new Error("Chrome lost tab mute during navigation");
+						current = navigated;
+					}
+				}
+				if (!origin.open) throw new Error("Relay disconnected while creating tab");
+				const snap = snapshot(current);
+				if (!snap) throw new Error("created tab has no id");
+				if (!snap.url && current.pendingUrl) snap.url = current.pendingUrl;
+				return mute ? { tab: snap, muted: true } : { tab: snap };
+			} catch (error) {
+				await removeTab(tab.id);
+				throw error;
+			}
 		}
 		case "removeTab":
 			await removeTab(request.tabId);
