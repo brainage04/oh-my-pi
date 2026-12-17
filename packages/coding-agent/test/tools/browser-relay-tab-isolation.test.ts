@@ -2,7 +2,9 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createContext, runInContext } from "node:vm";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
 import type { BrowserDownload } from "@oh-my-pi/pi-coding-agent/tools/browser/downloads";
 import {
 	closeLaunchedBrowser,
@@ -453,6 +455,69 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 			}
 		});
 	});
+
+	it("refuses browser.open before navigation and closes only the new tab without relay mute confirmation", async () => {
+		await withRelay(async ({ fixture }) => {
+			const requests: string[] = [];
+			using site = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					requests.push(request.url);
+					return new Response("Destination");
+				},
+			});
+			const human = await fixture.browser.newPage();
+			await human.goto(`${fixture.origin}/human`);
+			const tabIds = () => fixture.inExtension("chrome.tabs.query({}).then(tabs => tabs.map(t => t.id).sort())");
+			const original = await tabIds();
+			const bridge = fixture.server.bridge;
+			const connect = bridge.cdpConnected.bind(bridge);
+			let confirmation: boolean | undefined;
+			const created: string[] = [];
+			bridge.cdpConnected = (socket, claim) =>
+				connect(
+					{
+						close: () => socket.close(),
+						send(text) {
+							const reply = JSON.parse(text);
+							if (reply.result?.muted === true && reply.result.targetId) {
+								created.push(reply.result.targetId);
+								reply.result.muted = confirmation;
+								text = JSON.stringify(reply);
+							}
+							socket.send(text);
+						},
+					},
+					claim,
+				);
+			const prelude = createBrowserPrelude(session);
+			const context = createContext({
+				app: fixture.cdpUrl,
+				url: site.url.href,
+				__omp_log__: () => {},
+				__omp_prelude__: async (_name: string, parameters: unknown) => {
+					const result = await prelude.invoke(parameters, { session, toolCallId: "relay-mute" });
+					return { details: result.details };
+				},
+			});
+			runInContext(prelude.javascript, context);
+			for (const state of [undefined, false]) {
+				confirmation = state;
+				const name = `unconfirmed-${state}-${process.pid}`;
+				try {
+					const opened = runInContext(`browser.open({ name: ${JSON.stringify(name)}, app, url })`, context);
+					await expect(opened).rejects.toThrow(/did not confirm.*mut/i);
+					expect(created.pop()).toBeString();
+					expect(requests).toEqual([]);
+					expect(await tabIds()).toEqual(original);
+					expect(await human.title()).toBe("Human sentinel");
+				} finally {
+					await releaseTab(name);
+				}
+			}
+		});
+	}, 60_000);
 
 	it("mutes only new relay tabs without an audio opt-in", async () => {
 		await withRelay(async ({ fixture, open }) => {
