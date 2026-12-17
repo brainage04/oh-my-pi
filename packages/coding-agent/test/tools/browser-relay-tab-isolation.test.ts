@@ -491,13 +491,17 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 					},
 					claim,
 				);
-			const prelude = createBrowserPrelude(session);
+			const relaySession = {
+				...session,
+				settings: Settings.isolated({ "browser.enabled": true, "browser.relayUrl": fixture.cdpUrl }),
+			};
+			const prelude = createBrowserPrelude(relaySession);
 			const context = createContext({
-				app: fixture.cdpUrl,
+				app: "relay",
 				url: site.url.href,
 				__omp_log__: () => {},
 				__omp_prelude__: async (_name: string, parameters: unknown) => {
-					const result = await prelude.invoke(parameters, { session, toolCallId: "relay-mute" });
+					const result = await prelude.invoke(parameters, { session: relaySession, toolCallId: "relay-mute" });
 					return { details: result.details };
 				},
 			});
