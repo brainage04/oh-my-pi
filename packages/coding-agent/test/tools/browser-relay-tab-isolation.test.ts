@@ -454,6 +454,21 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		});
 	});
 
+	it("mutes only new relay tabs without an audio opt-in", async () => {
+		await withRelay(async ({ fixture, open }) => {
+			const human = await fixture.browser.newPage();
+			await human.goto(`${fixture.origin}/human`);
+			const borrowed = await open("borrowed", { target: "Human sentinel" });
+			const quiet = await open("quiet", { url: "/first" });
+			const audible = await open("audible", { url: "/second", audio: true });
+			const muted = (targetId: string) =>
+				fixture.inExtension(`chrome.tabs.get(${chromeTabId(targetId)}).then(tab => tab.mutedInfo.muted)`);
+			expect(await muted(quiet.tab.targetId)).toBeTrue();
+			expect(await muted(audible.tab.targetId)).toBeFalse();
+			expect(await muted(borrowed.tab.targetId)).toBeFalse();
+		});
+	}, 60_000);
+
 	it("opens default relay tabs in the background and closes them, leaving borrowed pages open", async () => {
 		await withRelay(async ({ fixture, open, chromeTab }) => {
 			const human = await fixture.browser.newPage();

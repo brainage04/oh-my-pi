@@ -361,6 +361,25 @@ describe("RelayBridge tab grouping", () => {
 		if (!("active" in selection)) expect(create).not.toHaveProperty("active");
 	});
 
+	it("forwards audio: true to createTab and omits audio otherwise", async () => {
+		const { bridge, ext } = relay([]);
+		sendCdp(bridge, client(bridge)[1], {
+			method: "Target.createTarget",
+			params: { url: "https://example.com/", audio: true },
+		});
+		expect(ext.rpcs("createTab")[0]).toMatchObject({ url: "https://example.com/", audio: true });
+
+		const quiet = relay([]);
+		const [cdp, connId] = client(quiet.bridge);
+		const id = sendCdp(quiet.bridge, connId, {
+			method: "Target.createTarget",
+			params: { url: "https://example.com/" },
+		});
+		expect(quiet.ext.rpcs("createTab")[0]).not.toHaveProperty("audio");
+		await ack(quiet.bridge, quiet.ext, "createTab", { tab: tab({ tabId: 9 }), muted: true });
+		expect(cdp.reply(id)).toMatchObject({ result: { targetId: expect.any(String), muted: true } });
+	});
+
 	it("never re-groups a tab the user pulled out of the omp group", async () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
 		await driveTab(bridge, ext, 1);
