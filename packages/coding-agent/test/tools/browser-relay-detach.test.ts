@@ -55,6 +55,7 @@ class ChromeBackedExtension {
 	 * the tab.
 	 */
 	refuseAttach: string | undefined;
+	confirmMute = true;
 	attachAttempts = 0;
 
 	private constructor(
@@ -183,7 +184,7 @@ class ChromeBackedExtension {
 				this.refuseAttach = undefined;
 				return this.#reply(id, {
 					result: {
-						...(message.audio === true ? {} : { muted: true }),
+						...(this.confirmMute && message.audio !== true ? { muted: true } : {}),
 						tab: {
 							tabId: TAB_ID,
 							url,
@@ -864,6 +865,18 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		},
 		60_000,
 	);
+
+	relayTest("refuses an unconfirmed replacement without closing the detached borrowed tab", async () => {
+		const ext = await openRelayTab();
+		const borrowed = page!;
+		ext.refuseAttach = FOREIGN_FRAME_REFUSAL;
+		expect(await detachRunning(ext)).toContain("omp kept the tab open");
+		ext.confirmMute = false;
+		const replacement = invoke({ action: "open", app: "relay", url: pageUrl, dialogs: "accept", timeout: 20 });
+		await expect(replacement).rejects.toThrow(/did not confirm.*mut/i);
+		expect(borrowed.isClosed()).toBe(false);
+		expect(getTab(name)).toBeUndefined();
+	});
 
 	it.each(["release", "release keeping the page"] as const)(
 		"lets go of a tab Chrome keeps omp out of (%s)",
