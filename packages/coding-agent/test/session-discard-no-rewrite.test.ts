@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
+import { Effort } from "@oh-my-pi/pi-ai";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import {
@@ -259,6 +260,86 @@ describe("discarding a failed turn on a long session", () => {
 			}
 		} finally {
 			await reloaded.close();
+		}
+	});
+
+	it("preserves model_preset set and clear children across discard, reload, and partial fork", async () => {
+		const initialPreset = {
+			preset: "fast",
+			roles: { default: "anthropic/claude-sonnet-4-5", plan: null },
+			defaultThinkingLevel: Effort.Low,
+		};
+		const updatedPreset = {
+			preset: "deep",
+			roles: { default: "anthropic/claude-opus-4-5", quick: null },
+			defaultThinkingLevel: Effort.High,
+		};
+		manager.appendModelPreset(initialPreset);
+		const failedSetId = appendFailedTurn();
+		manager.appendModelPreset(updatedPreset);
+		await manager.flush();
+		branchToParentOf(failedSetId);
+		await manager.discardEntryDurably(failedSetId);
+
+		expect(manager.getModelPreset()).toEqual(updatedPreset);
+		const reloadedAfterSet = await SessionManager.open(sessionFile, tempDir.path());
+		try {
+			expect(reloadedAfterSet.getModelPreset()).toEqual(updatedPreset);
+			const setForkFile = reloadedAfterSet.createBranchedSession(reloadedAfterSet.getLeafId()!);
+			if (!setForkFile) throw new Error("Expected persisted fork after preset set");
+			const setFork = await SessionManager.open(setForkFile, tempDir.path());
+			try {
+				expect(setFork.getModelPreset()).toEqual(updatedPreset);
+			} finally {
+				await setFork.close();
+			}
+		} finally {
+			await reloadedAfterSet.close();
+		}
+
+		// Explicit clear (`null`) on a discarded turn must also survive discard, reload, and partial fork.
+		const failedClearId = appendFailedTurn();
+		manager.appendModelPreset(null);
+		await manager.flush();
+		branchToParentOf(failedClearId);
+		await manager.discardEntryDurably(failedClearId);
+
+		expect(manager.getModelPreset()).toBeNull();
+		const reloadedAfterClear = await SessionManager.open(sessionFile, tempDir.path());
+		try {
+			expect(reloadedAfterClear.getModelPreset()).toBeNull();
+			const clearForkFile = reloadedAfterClear.createBranchedSession(reloadedAfterClear.getLeafId()!);
+			if (!clearForkFile) throw new Error("Expected persisted fork after preset clear");
+			const clearFork = await SessionManager.open(clearForkFile, tempDir.path());
+			try {
+				expect(clearFork.getModelPreset()).toBeNull();
+			} finally {
+				await clearFork.close();
+			}
+		} finally {
+			await reloadedAfterClear.close();
+		}
+	});
+
+	it("preserves a re-appended sampling_change across discard and partial fork", async () => {
+		const sampling = { temperature: 0.4, topP: 0.9 };
+		const failedId = appendFailedTurn();
+		manager.appendSamplingChange(sampling);
+		await manager.flush();
+		branchToParentOf(failedId);
+		await manager.discardEntryDurably(failedId);
+
+		const forkLeaf = manager.getLeafId();
+		if (!forkLeaf) throw new Error("Expected leaf after discard");
+		const forkFile = manager.createBranchedSession(forkLeaf);
+		if (!forkFile) throw new Error("Expected persisted fork after sampling discard");
+		const reloadedFork = await SessionManager.open(forkFile, tempDir.path());
+		try {
+			expect(manager.getSamplingOverrides()).toEqual(sampling);
+			expect(reloadedFork.getSamplingOverrides()).toEqual(sampling);
+			expect(reloadedFork.getBranch().some(entry => entry.type === "sampling_change")).toBe(false);
+		} finally {
+			await reloadedFork.close();
 		}
 	});
 

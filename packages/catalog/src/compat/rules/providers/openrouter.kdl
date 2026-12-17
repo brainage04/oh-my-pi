@@ -244,6 +244,14 @@ provider "openrouter" {
 		// `reasoning_details` independently of this flag.
 		requires-reasoning-content-for-tool-calls #false
 	}
+	class "deepseek" {
+		// DeepSeek reasoning models on OpenRouter require `reasoning_content` on every earlier
+		// assistant turn; non-reasoning chat-only SKUs keep it disabled.
+		requires-reasoning-content-for-all-assistant-turns #true
+		models "deepseek/deepseek-chat" "deepseek/deepseek-chat-v3-0324" {
+			requires-reasoning-content-for-all-assistant-turns #false
+		}
+	}
 	class "gemini" {
 		// OpenRouter translates raw string tool outputs (`function_call_output.output`
 		// and Chat Completions `tool.content`) into Gemini's `functionResponse.response`

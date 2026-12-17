@@ -2786,6 +2786,7 @@ export class SessionManager {
 
 		this.#entries = [];
 		this.#index.clear();
+		this.#cacheResetTracker = undefined;
 		this.#cold = undefined;
 		this.#fileIsCurrent = false;
 		this.#rewriteRequired = false;
@@ -2816,6 +2817,7 @@ export class SessionManager {
 	#applyEntries(header: SessionHeader, entries: SessionEntry[]): void {
 		this.#header = header;
 		this.#entries = entries;
+		this.#cacheResetTracker = undefined;
 		this.#cold = undefined;
 		this.#sessionId = header.id;
 		this.#sessionName = header.title;
@@ -2887,6 +2889,7 @@ export class SessionManager {
 		const restoredLeaf = retainedAncestor(batch.externalLeafChanged ? batch.externalLeafId : batch.preBatchLeafId);
 		this.#entries = retained;
 		this.#index.rebuild(retained);
+		this.#cacheResetTracker = undefined;
 		this.#index.setLeaf(restoredLeaf && this.#index.has(restoredLeaf) ? restoredLeaf : null);
 	}
 
@@ -4137,6 +4140,7 @@ export class SessionManager {
 		this.seal();
 		this.#entries = [];
 		this.#index.clear();
+		this.#cacheResetTracker = undefined;
 		this.#cold = undefined;
 		this.#unsavedWaitingEntry = undefined;
 		this.#landedRewrite = undefined;
@@ -4829,8 +4833,10 @@ export class SessionManager {
 	 * Append the session's model preset (`null`: it left its preset) as a child of the current leaf,
 	 * then advance the leaf.
 	 */
-	appendModelPreset(preset: SessionModelPreset | null): void {
-		this.#recordEntry({ type: "model_preset", ...this.#freshEntryFields(), ...(preset ?? { preset: null }) });
+	appendModelPreset(preset: SessionModelPreset | null): string {
+		const fields = this.#freshEntryFields();
+		this.#recordEntry({ type: "model_preset", ...fields, ...(preset ?? { preset: null }) });
+		return fields.id;
 	}
 
 	/**
@@ -5411,9 +5417,23 @@ export class SessionManager {
 			this.#setLeaf(leafId);
 			const latestSamplingId = this.#entries.findLast(candidate => candidate.type === "sampling_change")?.id;
 			for (const child of children) {
-				if (child.type === "sampling_change" && child.id === latestSamplingId)
+				if (child.type === "sampling_change" && child.id === latestSamplingId) {
 					this.appendSamplingChange(child.sampling);
-				else if (child.type === "service_tier_change") leafId = this.appendServiceTierChange(child.serviceTier);
+				} else if (child.type === "service_tier_change") {
+					leafId = this.appendServiceTierChange(child.serviceTier);
+				} else if (child.type === "model_preset") {
+					leafId = this.appendModelPreset(
+						child.preset === null
+							? null
+							: {
+									preset: child.preset,
+									...(child.roles !== undefined ? { roles: { ...child.roles } } : {}),
+									...(child.defaultThinkingLevel !== undefined
+										? { defaultThinkingLevel: child.defaultThinkingLevel }
+										: {}),
+								},
+					);
+				}
 			}
 		}
 		this.branchWithSummary(leafId, "", {
@@ -5581,6 +5601,7 @@ export class SessionManager {
 		this.#titleUpdatedAt = timestamp;
 		this.#hasTitleSlot = true;
 		this.#index.rebuild(this.#entries);
+		this.#cacheResetTracker = undefined;
 		if (options?.subagentTree) header.forkBaseline = this.#forkBaseline(options.subagentTree);
 		this.#artifactManager = null;
 		this.#artifactManagerLocalRoot = null;
