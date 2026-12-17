@@ -2,14 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tabs the extension opens for a relay start muted by tab id unless the relay asks for audio. Adopted tabs are untouched.
+
 ## [19.7.1] - 2026-12-17
 
 ### Fixed
 
 - Fixed a lagging cursor in the browser relay during clicks and drags, including after a drop ([#22967](https://github.com/can1357/oh-my-pi/pull/22967) by [@will-bogusz](https://github.com/will-bogusz)).
-### Changed
-
-- Tabs the extension opens for a relay start muted by tab id unless the relay asks for audio. Adopted tabs are untouched.
 
 ## [19.6.0] - 2026-12-12
 

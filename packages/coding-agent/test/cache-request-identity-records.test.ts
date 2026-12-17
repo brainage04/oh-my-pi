@@ -144,7 +144,7 @@ it("records the effective hook prompt before requests and ignores hidden base ch
 		.buildSessionContext({ transcript: true })
 		.cacheMissReasonsAt?.at(-1);
 	base = "changed hidden base";
-	await created.session.refreshBaseSystemPrompt();
+	await created.session.proposeHeadRefresh();
 	await created.session.prompt("second");
 	await created.session.waitForIdle();
 	expect(effectivePrompts).toEqual([["stable hook prompt"], ["stable hook prompt"]]);

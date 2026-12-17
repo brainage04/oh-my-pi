@@ -257,7 +257,7 @@ describe("UiHelpers.renderInitialMessages", () => {
 				expect(rows.flatMap(row => markers.filter(marker => row.includes(marker)))).toEqual(markers);
 				expect(rows.join("\n")).not.toMatch(/Off-branch speech|Malformed speech/);
 				expect(count(rows.join("\n"), "45 tok this turn")).toBe(1);
-				expect(harness.ctx.lastAssistantUsage?.input).toBe(10);
+				expect(harness.ctx.lastAssistantMessage?.usage.input).toBe(10);
 			}
 
 			const env = staticEnvironment(loadThemeSync("dark"));
