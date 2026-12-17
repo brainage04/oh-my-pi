@@ -1653,7 +1653,7 @@ function replyError(payload: RunErrorPayload): Error {
 async function createTrackedPage(
 	browser: Browser,
 	attach: { nearTargetId?: string; audio?: boolean } | undefined,
-	reportTarget: (targetId: string) => void,
+	reportTarget: (targetId: string, muted?: boolean) => void,
 ): Promise<Page> {
 	let targetId: string;
 	if (attach) {
@@ -1665,8 +1665,12 @@ async function createTrackedPage(
 			nearTargetId: attach.nearTargetId,
 			...(attach.audio === true ? { audio: true } : {}),
 		};
-		({ targetId } = await browserConnection(browser).send("Target.createTarget", params));
-		reportTarget(targetId);
+		const created: Protocol.Target.CreateTargetResponse & { muted?: boolean } = await browserConnection(browser).send(
+			"Target.createTarget",
+			params,
+		);
+		targetId = created.targetId;
+		reportTarget(targetId, created.muted);
 	} else {
 		const session = await browser.target().createCDPSession();
 		try {
@@ -2285,8 +2289,10 @@ export class WorkerCore {
 					payload.mode === "attach" && payload.page.kind === "create"
 						? { nearTargetId: payload.page.nearTargetId, audio: payload.page.audio }
 						: undefined;
+				let muteConfirmed = false;
 				try {
-					this.#page = await createTrackedPage(this.#browser, attach, targetId => {
+					this.#page = await createTrackedPage(this.#browser, attach, (targetId, muted) => {
+						muteConfirmed = muted === true;
 						this.#transport.send({ type: "page-created", targetId });
 					});
 				} catch (error) {
@@ -2294,6 +2300,9 @@ export class WorkerCore {
 					throw new ToolError(
 						`Could not create a managed tab in the attached browser profile: ${(error instanceof Error ? error.message : String(error)).replace(/\.+$/, "")}. To drive one of its existing pages instead, pass target (browser.targets() lists them).`,
 					);
+				}
+				if (payload.mode === "attach" && payload.relay && attach?.audio !== true && !muteConfirmed) {
+					throw new ToolError("The relay did not confirm that the new tab was muted.");
 				}
 				this.#observeDialogs();
 				if (payload.mode === "headless") {
