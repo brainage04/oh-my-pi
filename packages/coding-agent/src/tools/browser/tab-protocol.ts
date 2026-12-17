@@ -78,7 +78,13 @@ export interface SessionSnapshot {
  * page, never closed, and focus-emulated only in a browser the user drives (see `userDriven`).
  */
 export type AttachPage =
-	| { kind: "create"; nearTargetId?: string; reload?: { url: string; timeoutMs: number } }
+	| {
+			kind: "create";
+			nearTargetId?: string;
+			/** Let the relay tab play audio; absent keeps it muted. */
+			audio?: boolean;
+			reload?: { url: string; timeoutMs: number };
+	  }
 	| { kind: "owned" | "borrowed"; targetId: string };
 
 /** omp created the payload's page: closing the tab closes the page. */

@@ -75,7 +75,7 @@ export type RelayRpcRequest =
 	| { op: "detach"; tabId: number }
 	| ({ op: "send"; clearForeignFrames?: boolean } & CdpMessage)
 	/** `active: false` opens the tab without selecting it; absent keeps Chrome's default (selected). */
-	| { op: "createTab"; url: string; active?: boolean }
+	| { op: "createTab"; url: string; active?: boolean; audio?: boolean }
 	| { op: "removeTab"; tabId: number }
 	| { op: "activateTab"; tabId: number }
 	/**
