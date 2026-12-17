@@ -16,7 +16,13 @@
  * fallbacks cover unmatched targets.
  */
 import { Effort, STANDARD_EFFORTS, THINKING_EFFORTS } from "../effort";
-import { classifyEndpointHosts, hasLocalLoopbackBaseUrl, type KnownHost, modelMatchesHost } from "../hosts";
+import {
+	classifyEndpointHosts,
+	hasLocalLoopbackBaseUrl,
+	hostMatchesUrl,
+	type KnownHost,
+	modelMatchesHost,
+} from "../hosts";
 import {
 	type Api,
 	type CatalogPolicyInputs,
@@ -1459,10 +1465,22 @@ function fillExplicitThinking<TApi extends Api>(
 // Entry
 // ---------------------------------------------------------------------------
 
+function resolvePolicyProvider(spec: CatalogPolicyInputs & { baseUrl?: string }): string {
+	if (spec.providerType !== undefined) return spec.providerType;
+	if (
+		providerEntry(spec.provider) === undefined &&
+		!Object.hasOwn(endpointTypes(), spec.provider) &&
+		hostMatchesUrl(spec.baseUrl, "openrouter")
+	) {
+		return "openrouter";
+	}
+	return spec.provider;
+}
+
 function buildResolveTarget(
-	spec: CatalogPolicyInputs,
+	spec: CatalogPolicyInputs & { baseUrl?: string },
 	identity: ModelIdentity,
-	providerType = spec.providerType ?? spec.provider,
+	providerType = resolvePolicyProvider(spec),
 ): ResolveTarget {
 	const target: ResolveTarget = {
 		provider: providerType,
@@ -1528,8 +1546,8 @@ export function resolveCatalogAxes(spec: CatalogPolicyInputs, route?: ResolveRou
 }
 
 /** One catalog assignment for a built model; skip identity and rule resolution for ineligible providers. */
-export function resolveCatalogAxis(model: CatalogPolicyInputs, axis: string): unknown {
-	const provider = model.providerType ?? model.provider;
+export function resolveCatalogAxis(model: CatalogPolicyInputs & { baseUrl?: string }, axis: string): unknown {
+	const provider = resolvePolicyProvider(model);
 	const providers = catalogAxisProviders(axis);
 	if (providers && !providers.has(provider)) return undefined;
 	const target = buildResolveTarget(model, resolveIdentity(model), provider);

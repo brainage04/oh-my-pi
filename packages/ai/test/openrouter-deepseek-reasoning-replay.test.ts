@@ -8,12 +8,13 @@ import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 // OpenRouter forwards that field to DeepSeek, so a DeepSeek model reached through OpenRouter gets the same rule
 // as one reached directly. Other OpenRouter reasoning models keep tool-call-only replay.
 
-function openRouterCompletionsModel(id: string): Model<"openai-completions"> {
+function openRouterCompletionsModel(id: string, provider = "openrouter"): Model<"openai-completions"> {
 	const base = getBundledModel("openai", "gpt-4o-mini");
 	return buildModel({
 		...base,
 		api: "openai-completions",
-		provider: "openrouter",
+		provider,
+		providerType: undefined,
 		baseUrl: "https://openrouter.ai/api/v1",
 		id,
 		reasoning: true,
@@ -83,5 +84,16 @@ describe("OpenRouter DeepSeek reasoning replay on every assistant turn", () => {
 	it("keeps tool-call-only replay for other OpenRouter reasoning models", () => {
 		const model = openRouterCompletionsModel("qwen/qwq-32b");
 		expect(model.compat.requiresReasoningContentForAllAssistantTurns).toBe(false);
+	});
+
+	it("replays reasoning on all turns for a DeepSeek model behind a custom provider pointing at openrouter.ai without providerType", () => {
+		const model = openRouterCompletionsModel("deepseek/deepseek-v4-pro", "gateway");
+		expect(model.compat.requiresReasoningContentForAllAssistantTurns).toBe(true);
+		const messages = convertMessages(
+			model,
+			{ messages: [plainAssistantTurn(model, "Gateway reasoning before the answer.")] },
+			model.compat,
+		);
+		expect(assistantWireMessage(messages)?.reasoning_content).toBe("Gateway reasoning before the answer.");
 	});
 });
