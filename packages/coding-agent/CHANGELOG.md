@@ -23,6 +23,19 @@
 - Fixed malformed `edit` calls from GPT models on OpenAI and Codex. If a header follows `@@:find`, `@@:before`, or `@@:after` without the required content, the call now reports which rows are missing rather than treating the header as edit content.
 - Fixed Spotlight incorrectly hiding files as already seen when the agent read or printed them after writing them.
 - Fixed `completion()` failing on the `smol` or `slow` tier without a `modelRoles` entry when the role's preferred default model is unavailable. It now uses the next available model in the role's default list.
+### Fork patches
+
+- New relay tabs start muted unless `browser.open` receives `audio: true`. Borrowed tabs keep their sound settings.
+- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
+- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
+- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
+- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
+- Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
+- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
+- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
+- HTML exports embed the viewer generated with this fork.
+- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
+- Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
 
 ## [19.7.1] - 2026-12-17
 
@@ -218,21 +231,6 @@
 ### Removed
 
 - Removed the `out://` mid-turn reply channel and its `out.enabled` setting. The agent now replies in its final message.
-### Fork patches
-
-- New relay tabs start muted unless `browser.open` receives `audio: true`. Borrowed tabs keep their sound settings.
-
-- Discarded failed turns remain in the session journal, off the active branch. Concurrent whole-file rewrite requests share one publish.
-- `omp --restore` skips a subagent whose parent already recorded its terminal task result.
-- Provider image budgets evict the oldest images a quarter of the limit at a time ([#15230](https://github.com/can1357/oh-my-pi/issues/15230)).
-- OpenRouter DeepSeek reasoning models replay reasoning on every earlier assistant turn.
-- Idle warming uses a three-hour horizon for one-hour cache entries and a thirty-minute horizon for five-minute entries. An overdue idle refresh stops before sending.
-- Stalled TUI event handlers log after five seconds. Unsent transcript changes log after ten seconds.
-- Web reads advance to the next user agent after five seconds without response headers. The final agent retains the full read timeout.
-- Cache-miss markers name recorded request-boundary changes and leave unexplained losses as `unknown`. Billed empty, aborted and discarded attempts retain their transcript entries and costs.
-- HTML exports embed the viewer generated with this fork.
-- A paste event that arrives while an earlier paste is still being read waits its turn instead of ending that read, so a double Ctrl+V no longer shows `Clipboard paste was empty` and `Enhanced paste failed: EPERM` ([#22341](https://github.com/can1357/oh-my-pi/pull/22341) by [@brainage04](https://github.com/brainage04)).
-- Mutating `todo` calls return open items, overall progress and the active phase's count instead of the full per-phase checklist, and both hashline edit prompts tell models to copy `[PATH#TAG]` verbatim and combine a file's hunks into one patch section.
 
 ## [19.6.0] - 2026-12-12
 

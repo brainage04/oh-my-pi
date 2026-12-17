@@ -20,6 +20,7 @@ const dependencyStubs: Record<string, string> = {
 	"@oh-my-pi/pi-utils": 'export const APP_NAME = "omp"; export const isEnoent = err => err?.code === "ENOENT";',
 	"../../ui/theme/service":
 		"export const getResolvedThemeColors = async () => ({}); export const getThemeExportColors = async () => ({});",
+	"../../session/session-entries": 'export const COMMITTED_HEAD_CUSTOM_TYPE = "committed-head";',
 	"../../session/sub-sessions": "export const collectSubSessions = async () => ({});",
 	"../../session/session-manager":
 		"export class SessionManager { static async open() { return new SessionManager(); } }",

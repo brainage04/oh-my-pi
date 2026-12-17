@@ -88,7 +88,7 @@ describe("UiHelpers.keepTranscriptPrefix", () => {
 		const { user1, assistant1, user2, assistant2 } = cut.messages;
 		expect(cut.helpers.keepTranscriptPrefix([user1, assistant1, user2, assistant2])).toBe(true);
 		expect(cut.ctx.shell.transcript.blocks()).toHaveLength(2);
-		expect(cut.ctx.lastAssistantUsage?.input).toBe(42);
+		expect(cut.ctx.lastAssistantMessage?.usage.input).toBe(42);
 
 		const whole = createHarness();
 		expect(whole.helpers.keepTranscriptPrefix([whole.messages.user1, whole.messages.assistant1])).toBe(true);

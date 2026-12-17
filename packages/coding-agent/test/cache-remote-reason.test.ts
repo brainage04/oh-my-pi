@@ -45,13 +45,19 @@ it.each([false, true])(
 			SessionMirrorState,
 			"ircQueuedFrom"
 		>;
-		const { sessionStats, effectiveExtensionRoots, ...state } = snapshot;
+		const { sessionStats, effectiveExtensionRoots, hasPendingWake, ...state } = snapshot;
 		const mirror = new RemoteAgentSession({
 			key: "cache-reason-test",
 			home: "w1",
 			agentId: undefined,
 			host: {} as NonNullable<RemoteAgentSessionInit["host"]>,
-			state: { ...state, ircQueuedFrom: [], ownSessionStats: sessionStats, extensionRoots: effectiveExtensionRoots },
+			state: {
+				...state,
+				pendingWake: hasPendingWake,
+				ircQueuedFrom: [],
+				ownSessionStats: sessionStats,
+				extensionRoots: effectiveExtensionRoots,
+			},
 			messages: [],
 		});
 		mirror.applyEntries({ kind: "append", entries: JSON.parse(JSON.stringify(manager.getEntries())) });
@@ -113,13 +119,19 @@ it("keeps the persisted model-change reason for secret-masked completions withou
 		SessionMirrorState,
 		"ircQueuedFrom"
 	>;
-	const { sessionStats, effectiveExtensionRoots, ...state } = snapshot;
+	const { sessionStats, effectiveExtensionRoots, hasPendingWake, ...state } = snapshot;
 	const mirror = new RemoteAgentSession({
 		key: "secret-cache-reason-test",
 		home: "w1",
 		agentId: undefined,
 		host: {} as NonNullable<RemoteAgentSessionInit["host"]>,
-		state: { ...state, ircQueuedFrom: [], ownSessionStats: sessionStats, extensionRoots: effectiveExtensionRoots },
+		state: {
+			...state,
+			pendingWake: hasPendingWake,
+			ircQueuedFrom: [],
+			ownSessionStats: sessionStats,
+			extensionRoots: effectiveExtensionRoots,
+		},
 		messages: [],
 	});
 	const entries = structuredClone(manager.getEntries());

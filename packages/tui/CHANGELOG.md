@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
+
 ## [19.7.1] - 2026-12-17
 
 ### Added
@@ -45,9 +49,6 @@
 
 - Tern no longer resends unchanged transcript content when forking or rebuilding long sessions, or reuploads images it already has when resuming a session.
 - Fixed stray text at startup and images appearing as rows of boxes in terminals launched from a Tern shell, including editor terminals that use xterm.js.
-### Added
-
-- The native backend writes one `TSP: transcript changes unsent` debug line per quiet stretch when transcript changes have waited 10 seconds with no frame sent, with the credit, pending-ops and surface state.
 
 ## [19.6.0] - 2026-12-12
 
