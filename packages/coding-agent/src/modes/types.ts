@@ -818,6 +818,7 @@ export interface InteractiveModeContext {
 		entries: readonly TranscriptEntryLike[],
 		clipped: boolean,
 		contextLeafId?: string,
+		sessionManager?: Pick<SessionManager, "getEntries" | "getBranch">,
 	): TranscriptReplica;
 	/**
 	 * Mount a tool call's block: a tool card. Wired to the display flags; registers nothing in {@link pendingTools}.

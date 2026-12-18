@@ -7077,6 +7077,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		entries: readonly TranscriptEntryLike[],
 		clipped: boolean,
 		contextLeafId?: string,
+		sessionManager?: Pick<SessionManager, "getEntries" | "getBranch">,
 	): TranscriptReplica {
 		return new TranscriptReplica(
 			{
@@ -7089,6 +7090,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			entries,
 			clipped,
 			contextLeafId,
+			sessionManager,
 		);
 	}
 

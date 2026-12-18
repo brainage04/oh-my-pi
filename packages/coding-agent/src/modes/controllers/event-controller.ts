@@ -48,6 +48,8 @@ import {
 import type { WorkingSpec } from "../../ui/dock";
 import { textContent } from "../../session/transcript/transcript-entry";
 import {
+	assistantAttemptStatus,
+	type AssistantDisplayMessage,
 	assistantHasVisibleContent,
 	assistantShowsError,
 	assistantUsageIsBilled,
@@ -2723,7 +2725,13 @@ export class EventController {
 				errorMessage = resolveAbortLabel(this.ctx.streamingMessage, this.ctx.viewSession.retryAttempt);
 				this.ctx.streamingMessage.errorMessage = errorMessage;
 			}
-			const displayMessage = this.ctx.streamingMessage;
+			const displayMessage: AssistantDisplayMessage = silentlyAborted
+				? {
+						...this.ctx.streamingMessage,
+						attemptStatus: assistantAttemptStatus(this.ctx.streamingMessage),
+						stopReason: "stop",
+					}
+				: this.ctx.streamingMessage;
 			const displayTimeline = splitAssistantMessageToolTimeline(displayMessage);
 			const linkTargets = await refreshAssistantMessageLinkTargets(this.ctx, [displayMessage]);
 			if (generation !== this.#dispatchGeneration || this.ctx.streaming !== streaming) return;

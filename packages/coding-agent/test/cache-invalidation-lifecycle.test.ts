@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
+import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
 import { TranscriptReplica } from "@oh-my-pi/pi-coding-agent/modes/interactive/transcript-replica";
 import { cfgDisplayCacheMissMarker } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
@@ -151,6 +152,7 @@ function replicaText(ctx: InteractiveModeContext, manager: SessionManager, leafI
 		branch.filter(isTranscriptEntry),
 		false,
 		branch.at(-1)?.id,
+		manager,
 	);
 	try {
 		return replica
@@ -542,5 +544,49 @@ describe("cache miss lifecycle reasons", () => {
 		helpers.renderSessionContext(manager.buildSessionContext({ transcript: true }));
 		expect(transcriptText(ctx.shell, RENDER_WIDTH)).toContain("cache miss · History compacted");
 		expect(replicaText(ctx, manager)).toContain("cache miss · History compacted");
+	});
+
+	it("rebuilds rewind replicas from the main session manager even while a subagent viewSession is focused", async () => {
+		const mainManager = SessionManager.inMemory();
+		mainManager.appendMessage({ role: "user", content: "Main session prompt", timestamp: 1 });
+		mainManager.appendMessage(turn("Main session reply", true, 2));
+
+		const subagentManager = SessionManager.inMemory();
+		subagentManager.appendMessage({ role: "user", content: "Subagent prompt", timestamp: 3 });
+		subagentManager.appendMessage(turn("Subagent reply", true, 4));
+
+		const ctx = createInteractiveModeContext({
+			sessionManager: mainManager,
+			session: { buildTranscriptSessionContext: () => mainManager.buildSessionContext({ transcript: true }) },
+		});
+		Object.defineProperty(ctx, "viewSession", {
+			value: {
+				...ctx.viewSession,
+				sessionManager: subagentManager,
+			},
+		});
+
+		const text = replicaText(ctx, mainManager);
+		expect(text).toContain("Main session prompt");
+		expect(text).toContain("Main session reply");
+		expect(text).not.toContain("Subagent prompt");
+
+		let passedManager: unknown;
+		Object.defineProperty(ctx.shell, "native", { value: () => true });
+		ctx.createTranscriptReplica = (_entries, _clipped, _leafId, sourceManager) => {
+			passedManager = sourceManager;
+			return {
+				expanded: signal(false),
+				turns: [],
+				blocks: () => [],
+				dispose: () => {},
+			} as unknown as TranscriptReplica;
+		};
+		const selector = new SelectorController(ctx);
+		await selector.showUserMessageSelector();
+		expect(ctx.shell.overlays.open()).toBe(true);
+		ctx.shell.overlays.nodes();
+		expect(passedManager).toBe(mainManager);
+		ctx.shell.overlays.top()?.close();
 	});
 });

@@ -12,6 +12,7 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { type Signal, signal } from "@oh-my-pi/pi-tui";
 import { buildSessionContext } from "../../session/session-context";
+import type { SessionManager } from "../../session/session-manager";
 import { getAssistantMessageLinkTargets } from "../../session/transcript/link-targets";
 import { ServedModelTracker } from "../../session/transcript/served-model-marker";
 import { isUserTurnEntry, type TranscriptEntryLike } from "../../session/transcript/transcript-entry";
@@ -65,7 +66,13 @@ export class TranscriptReplica {
 	readonly #transcript = new Transcript();
 
 	/** `clipped`: the entries are a later part of the session, so the run they open in may have started above them. */
-	constructor(host: ReplicaHost, entries: readonly TranscriptEntryLike[], clipped: boolean, contextLeafId?: string) {
+	constructor(
+		host: ReplicaHost,
+		entries: readonly TranscriptEntryLike[],
+		clipped: boolean,
+		contextLeafId?: string,
+		sessionManager?: Pick<SessionManager, "getEntries" | "getBranch">,
+	) {
 		const mode = host.mode;
 		const transcript = this.#transcript;
 		const presenter = new TranscriptPresenter({
@@ -122,10 +129,11 @@ export class TranscriptReplica {
 		};
 
 		const leafId = contextLeafId ?? entries.at(-1)?.id;
-		const allEntries = mode.viewSession.sessionManager.getEntries();
+		const sourceSessionManager = sessionManager ?? mode.viewSession.sessionManager;
+		const allEntries = sourceSessionManager.getEntries();
 		const context = buildSessionContext(allEntries, leafId, undefined, { transcript: true });
 		const selected = new Map(entries.map(entry => [entry.id, entry]));
-		const branchIds = new Set(mode.viewSession.sessionManager.getBranch(leafId).map(entry => entry.id));
+		const branchIds = new Set(sourceSessionManager.getBranch(leafId).map(entry => entry.id));
 		const originalMessages = new Map(
 			allEntries.filter(entry => entry.type === "message").map(entry => [entry.id, entry]),
 		);

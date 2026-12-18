@@ -1656,7 +1656,7 @@ export class SelectorController {
 							...(native
 								? {
 										replica: (turns, clipped, leafId) =>
-											this.ctx.createTranscriptReplica(turns, clipped, leafId),
+											this.ctx.createTranscriptReplica(turns, clipped, leafId, sessionManager),
 									}
 								: {}),
 							onSelect: (entryId, part) =>

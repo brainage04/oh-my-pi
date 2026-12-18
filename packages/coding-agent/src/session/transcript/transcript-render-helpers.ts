@@ -35,7 +35,7 @@ export function spokenAssistantMessage(text: string, timestamp: number): Assista
 }
 
 type AssistantAttemptStatus = "empty" | "aborted" | null;
-type AssistantDisplayMessage = AssistantAgentMessage & { attemptStatus?: AssistantAttemptStatus };
+export type AssistantDisplayMessage = AssistantAgentMessage & { attemptStatus?: AssistantAttemptStatus };
 
 export function assistantAttemptStatus(message: AssistantDisplayMessage): AssistantAttemptStatus {
 	if (message.attemptStatus !== undefined) return message.attemptStatus;
@@ -70,7 +70,7 @@ export function assistantHasVisibleContent(message: AssistantAgentMessage): bool
  * in one assistant message; keeping every text block in the leading assistant
  * block buries post-tool text above tool results in the transcript.
  */
-export function splitAssistantMessageToolTimeline(message: AssistantAgentMessage): {
+export function splitAssistantMessageToolTimeline(message: AssistantDisplayMessage): {
 	beforeTools: AssistantDisplayMessage;
 	afterToolCalls: ReadonlyMap<string, AssistantDisplayMessage>;
 	/** Index in `message.content` of each after-tool segment's first block, by tool-call id. */
