@@ -2,14 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tabs the extension opens for a relay start muted by tab id unless the relay asks for audio. Adopted tabs are untouched.
+
 ## [19.8.0] - 2026-12-17
 
 ### Changed
 
 - Browser tabs that omp is working in now keep their original site icons instead of switching to the omp logo.
-### Changed
-
-- Tabs the extension opens for a relay start muted by tab id unless the relay asks for audio. Adopted tabs are untouched.
 
 ## [19.7.1] - 2026-12-17
 
