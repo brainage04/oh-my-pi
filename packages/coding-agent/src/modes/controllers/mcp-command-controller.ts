@@ -611,7 +611,7 @@ export class MCPCommandController {
 	async #handleWizardComplete(name: string, config: MCPServerConfig, scope: ScopeValue): Promise<void> {
 		try {
 			await addMCPServer(getMCPConfigPath(scope, getProjectDir()), name, config);
-			await this.reloadServers(true);
+			await this.reloadServers([name]);
 			const enabled = config.enabled !== false;
 			let state: ConnectionState = enabled
 				? await this.#waitForServerConnectionWithAnimation(name, true)
@@ -802,7 +802,7 @@ export class MCPCommandController {
 		}
 		if (this.#ctx.mcpManager?.getConnection(name)) await this.#ctx.mcpManager.disconnectServer(name);
 		await removeMCPServer(filePath, name);
-		await this.reloadServers(true);
+		await this.reloadServers();
 		this.#note("success", `- Removed server "${name}" from ${scope} config`);
 	}
 
@@ -989,7 +989,7 @@ export class MCPCommandController {
 		} else {
 			await updateMCPServer(found.filePath, name, stripMcpOAuthAuth(config));
 		}
-		await this.reloadServers(true);
+		await this.reloadServers();
 		this.#note("success", `- Cleared auth for "${name}" (${found.scope} config)`);
 	}
 
@@ -1024,7 +1024,7 @@ export class MCPCommandController {
 			);
 
 			if (options.reload !== false) {
-				await this.reloadServers(true);
+				await this.reloadServers([name]);
 				const state = await this.#waitForServerConnectionWithAnimation(name);
 				const status = stateLabel(state, {
 					connected: "connected",
@@ -1048,7 +1048,7 @@ export class MCPCommandController {
 
 	async #handleReload(): Promise<void> {
 		this.#note("muted", "Reloading MCP servers and runtime tools...");
-		await this.reloadServers(true);
+		await this.reloadServers("all");
 		const manager = this.#ctx.mcpManager;
 		const connectingCount =
 			manager?.getAllServerNames().filter(name => manager.getConnectionStatus(name) === "connecting").length ?? 0;
@@ -1117,7 +1117,7 @@ export class MCPCommandController {
 	 * Reconnect every configured MCP server and rebind the session's MCP tools (also used by `/reload keep`).
 	 * Discovery options come from settings so reload honors startup's opt-outs, notably `mcp.enableProjectConfig`.
 	 */
-	async reloadServers(userRequested = false): Promise<void> {
+	async reloadServers(userServers: readonly string[] | "all" = []): Promise<void> {
 		if (!this.#ctx.mcpManager) return;
 		const session = this.#ctx.session;
 		const result = await reconnectMCPServers(
@@ -1133,7 +1133,7 @@ export class MCPCommandController {
 				extensionRoots: session.effectiveExtensionRoots,
 				allowedServers: cfgMcpAllowedServers.get(this.#ctx.settings),
 			},
-			userRequested,
+			userServers,
 		);
 		this.#showMCPConnectionErrors(result.errors);
 	}

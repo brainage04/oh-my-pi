@@ -253,6 +253,18 @@ describe("config file edits under a running session", () => {
 		expect(sent.at(-1)!.toolNames).toContain("mcp__slow_lookup");
 	});
 
+	it("forgets a pending server when the transcript changes", async () => {
+		const { session, sent } = await start(CODEX);
+		await session.setActiveToolsByName(["read"]);
+		await session.refreshMCPTools([], { userServers: ["slow"] });
+		await session.newSession();
+		await session.prompt("fresh");
+		await session.refreshMCPTools([mcpTool("slow")]);
+		await session.prompt("second");
+
+		expect(sent.at(-1)).toEqual(sent.at(-2)!);
+	});
+
 	it("declares a tool switched off and on again to a warm model that never had it", async () => {
 		const { session, settings, sent } = await start(CODEX);
 		await session.setModel(CLAUDE);

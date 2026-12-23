@@ -12,13 +12,13 @@ export interface MCPReloadHost {
 /**
  * Reconnect every configured server of `manager` and rebind `host`'s MCP tools, so
  * config edits (and a cwd the manager was re-pointed at) take effect without a restart.
- * `userRequested` marks an `/mcp` command: tools new to the model reach it at once, warm cache or not.
+ * Tools of `userServers`, the servers a command was about, reach the model at once, warm cache or not.
  */
 export async function reconnectMCPServers(
 	manager: MCPManager,
 	host: MCPReloadHost,
 	options: MCPDiscoverOptions,
-	userRequested = false,
+	userServers: readonly string[] | "all" = [],
 ): Promise<MCPLoadResult> {
 	await manager.disconnectAll();
 	// Prompt enrichment is asynchronous. Clear commands before rediscovery so
@@ -30,7 +30,7 @@ export async function reconnectMCPServers(
 	clearFsCache();
 	const result = await manager.discoverAndConnect(options);
 	await host.refreshMCPTools(manager.getTools(), {
-		userServers: userRequested ? manager.getAllServerNames() : [],
+		userServers: userServers === "all" ? manager.getAllServerNames() : userServers,
 	});
 	return result;
 }

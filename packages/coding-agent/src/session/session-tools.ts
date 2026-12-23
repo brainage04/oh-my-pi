@@ -2328,6 +2328,7 @@ export class SessionTools {
 	restartHeads(restored: PersistedHead | undefined): void {
 		this.#heads.clear();
 		this.#userTools.clear();
+		this.#userMcpServers.clear();
 		this.#requestCacheStateScan = undefined;
 		this.#headDrift = true;
 		this.#restartSeq = this.#host.forcedSeq();
