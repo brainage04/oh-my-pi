@@ -426,6 +426,35 @@ it.each([
 	expect(context.cacheMissReasonsAt?.at(-1)).toBe(expectedReason);
 });
 
+it("does not blame the system prompt for Claude's per-request billing line", () => {
+	const model = getTestModel("anthropic", candidate => candidate.api === "anthropic-messages");
+	const { session } = h.create({ model, systemPrompt: ["stable"] });
+	const send = (attestation: string, text: string) => {
+		session.recordProviderRequestCacheState(
+			[text],
+			{
+				system: [
+					{
+						type: "text",
+						text: `x-anthropic-billing-header: cc_version=2.1.0; cc_entrypoint=cli; cch=${attestation};`,
+					},
+					{ type: "text", text },
+				],
+			},
+			model,
+		);
+		session.sessionManager.appendMessage(
+			assistantMessage(model, [{ type: "text", text: "answer" }], {
+				usage: { ...ZERO_USAGE, input: 1, output: 1, totalTokens: 2 },
+			}),
+		);
+		return session.sessionManager.buildSessionContext({ transcript: true }).cacheMissReasonsAt?.at(-1);
+	};
+	send("00001", "stable");
+	expect(send("00002", "stable")).toBeUndefined();
+	expect(send("00003", "changed")).toBe("Base system prompt changed");
+});
+
 it("ignores Anthropic cache_control metadata and rejects unsupported system content as unknown", () => {
 	const model = getTestModel("anthropic", candidate => candidate.api === "anthropic-messages");
 	const { session } = h.create({ model, systemPrompt: ["stable"] });

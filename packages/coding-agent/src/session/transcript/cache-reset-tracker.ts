@@ -17,6 +17,8 @@ import {
 	type SessionMessageEntry,
 } from "../session-entries";
 
+const CACHE_KEY_CHANGED = "Effective prompt cache key changed (accounting boundary)";
+
 export class CacheResetTracker {
 	#mode = "none";
 	#systemPromptDigest: string | undefined;
@@ -129,7 +131,7 @@ export class CacheResetTracker {
 				break;
 			case "custom":
 				if (entry.customType === PROVIDER_CACHE_IDENTITY_CHANGE_CUSTOM_TYPE) {
-					reason = "Effective prompt cache key changed (accounting boundary)";
+					reason = CACHE_KEY_CHANGED;
 				} else if (
 					entry.customType === PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE &&
 					isRecord(entry.data) &&
@@ -227,7 +229,9 @@ export class CacheResetTracker {
 		const tierSource = this.#tierSource(message);
 		let reason = this.#pendingReason;
 		if (this.#lastAssistant && this.#billedMode !== this.#mode) reason = "Prompt mode changed";
+		// A prompt change waits for a history rewrite, so the rewrite is what lost the cache.
 		if (
+			(this.#pendingReason === undefined || this.#pendingReason === CACHE_KEY_CHANGED) &&
 			this.#billedSystemPromptDigest !== undefined &&
 			this.#systemPromptDigest !== undefined &&
 			this.#billedSystemPromptDigest !== this.#systemPromptDigest
@@ -244,8 +248,8 @@ export class CacheResetTracker {
 			reason = "Top-level thinking configuration changed";
 		if (this.#billedCacheKeyDigest !== undefined && this.#cacheKeyDigest !== undefined) {
 			if (this.#billedCacheKeyDigest !== this.#cacheKeyDigest) {
-				reason = "Effective prompt cache key changed (accounting boundary)";
-			} else if (reason === "Effective prompt cache key changed (accounting boundary)") {
+				reason = CACHE_KEY_CHANGED;
+			} else if (reason === CACHE_KEY_CHANGED) {
 				reason = undefined;
 			}
 		}

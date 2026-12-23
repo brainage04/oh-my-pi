@@ -107,7 +107,7 @@ import type { CustomMessage } from "./messages";
 import { SESSION_AGENT_NOTICE_TYPE } from "./queued-messages";
 import { PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, type SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
-import { carriesToolChanges } from "@oh-my-pi/pi-ai/utils/tool-carry";
+import { carriesToolChanges, sendsAdditionalTools } from "@oh-my-pi/pi-ai/utils/tool-carry";
 import { cfgApplyToolChangesImmediately } from "./context-settings";
 import { cfgDisabledExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import {
@@ -1802,8 +1802,14 @@ export class SessionTools {
 	/**
 	 * Applies an enabled tool set: executable tools follow at once; the head folds only when
 	 * `foldCause` is given or a fold is allowed (see {@link #headFoldAllowed}), else the change is held.
+	 * `userInitiated` marks a switch the user made in this session: it reaches the model at once.
 	 */
-	async #applyActiveToolsByName(toolNames: string[], foldCause?: string, signal?: AbortSignal): Promise<void> {
+	async #applyActiveToolsByName(
+		toolNames: string[],
+		foldCause?: string,
+		signal?: AbortSignal,
+		userInitiated = false,
+	): Promise<void> {
 		const force = foldCause !== undefined;
 		signal?.throwIfAborted();
 		// Special tools are never selected: their presentation follows the command
@@ -1884,12 +1890,14 @@ export class SessionTools {
 			this.#computeAppliedToolSignature(validToolNames, tools, mountedTools),
 		);
 		const changed = signature !== this.#headSignature;
-		// `context.applyToolChangesImmediately` trades the cached prefix for tools that apply at once,
-		// where the provider cannot carry the change after the prefix for free.
+		// `context.applyToolChangesImmediately` and the user's own switches trade the cached prefix for
+		// tools that apply at once.
 		const model = this.#host.model();
-		const immediate =
-			cfgApplyToolChangesImmediately.get(this.#host.settings) === true && !(model && this.#carries(model));
-		const fold = (force || changed) && (this.#headFoldAllowed(force) || immediate);
+		const carries = model !== undefined && this.#carries(model);
+		const rosterChanged = !samePromptBlocks(validToolNames, previousActiveToolNames);
+		const atOnce =
+			cfgApplyToolChangesImmediately.get(this.#host.settings) === true || (userInitiated && rosterChanged);
+		const fold = (force || changed) && (this.#headFoldAllowed(force) || (atOnce && !carries));
 		// A new model's first head reuses the rendered prompt when nothing it renders from changed.
 		const reusePrompt =
 			foldCause === "model" && !changed && candidate.modelPrompt === this.#promptSurface.modelPrompt;
@@ -1930,9 +1938,12 @@ export class SessionTools {
 			this.#headSignature = signature;
 			if (!this.#rebuildSystemPrompt) this.#promptSurface = candidate;
 			this.#commitHead(undefined, foldCause ?? "roster");
-		} else if (changed) {
-			this.#headDrift = true;
-			this.#commitHead(undefined, "tool-change", true);
+		} else if (changed || rosterChanged) {
+			// A carried removal undone matches the head's signature again, but not the roster it last carried.
+			if (changed) this.#headDrift = true;
+			if (carries && (atOnce || this.#carryKeepsPrefix(model, validToolNames))) {
+				this.#commitHead(undefined, "tool-change", true);
+			}
 		}
 		this.#stepNoticesDue = true;
 	}
@@ -2995,11 +3006,16 @@ export class SessionTools {
 	}
 
 	/** Selects enabled tools, ignoring names absent from the registry. */
-	setActiveToolsByName(toolNames: string[]): Promise<void> {
+	setActiveToolsByName(
+		toolNames: string[],
+		{ userInitiated = false }: { userInitiated?: boolean } = {},
+	): Promise<void> {
 		return this.runToolRegistryMutation(async () => {
 			await this.#applyToolPresentation(
 				normalizeToolNames(toolNames),
 				this.#toolCommands?.mountedNames ?? new Set(),
+				undefined,
+				userInitiated,
 			);
 		});
 	}
@@ -3063,13 +3079,14 @@ export class SessionTools {
 		normalized: string[],
 		mounted: ReadonlySet<string>,
 		signal?: AbortSignal,
+		userInitiated = false,
 	): Promise<void> {
 		const previousRuntimeSelectedToolNames = this.#runtimeSelectedToolNames;
 		this.#runtimeSelectedToolNames = new Set(
 			normalized.filter(name => !mounted.has(name) && !this.#transportDemotedNames.has(name)),
 		);
 		try {
-			await this.#applyActiveToolsByName(normalized, undefined, signal);
+			await this.#applyActiveToolsByName(normalized, undefined, signal, userInitiated);
 		} catch (error) {
 			this.#runtimeSelectedToolNames = previousRuntimeSelectedToolNames;
 			throw error;
@@ -3106,11 +3123,12 @@ export class SessionTools {
 	 *
 	 * @returns false when enabling was requested but this session cannot build the tool.
 	 */
-	reconcileThinkTool(): Promise<boolean> {
+	reconcileThinkTool({ userInitiated = false }: { userInitiated?: boolean } = {}): Promise<boolean> {
 		return this.#setGatedToolActive(
 			"think",
 			cfgExternalThinking.get(this.#host.settings) && supportsExternalThinking(this.#host.model()),
 			this.#createThinkTool,
+			userInitiated,
 		);
 	}
 
@@ -3129,12 +3147,18 @@ export class SessionTools {
 		name: string,
 		enabled: boolean,
 		create: (() => Promise<AgentTool | null>) | undefined,
+		userInitiated = false,
 	): Promise<boolean> {
 		return this.runToolRegistryMutation(async () => {
 			const active = this.getEnabledToolNames();
 			if (!enabled) {
 				if (active.includes(name)) {
-					await this.#applyActiveToolsByName(active.filter(tool => tool !== name));
+					await this.#applyActiveToolsByName(
+						active.filter(tool => tool !== name),
+						undefined,
+						undefined,
+						userInitiated,
+					);
 				}
 				return true;
 			}
@@ -3146,7 +3170,7 @@ export class SessionTools {
 				this.#builtInToolNames.add(wrapped.name);
 			}
 			if (!active.includes(name)) {
-				await this.#applyActiveToolsByName([...active, name]);
+				await this.#applyActiveToolsByName([...active, name], undefined, undefined, userInitiated);
 			}
 			return true;
 		});
@@ -3165,7 +3189,10 @@ export class SessionTools {
 	 * early, and a warm head stays held while the roster change rides its notices.
 	 * Unrelated selections and MCP/extension tools are preserved.
 	 */
-	reconcileBuiltinTools({ refreshPrompt = true }: { refreshPrompt?: boolean } = {}): Promise<void> {
+	reconcileBuiltinTools({
+		refreshPrompt = true,
+		userInitiated = false,
+	}: { refreshPrompt?: boolean; userInitiated?: boolean } = {}): Promise<void> {
 		return this.runToolRegistryMutation(async () => {
 			const reconcile = this.#reconcileSettingsGatedTools;
 			if (!reconcile || this.#host.isDisposed()) return;
@@ -3188,7 +3215,7 @@ export class SessionTools {
 			}
 			const hasDelta = toolCommandChanged || delta.added.length > 0 || delta.removed.length > 0;
 			if (!refreshPrompt && !hasDelta) return;
-			await this.#applyActiveToolsByName([...enabled]);
+			await this.#applyActiveToolsByName([...enabled], undefined, undefined, userInitiated);
 		});
 	}
 
@@ -3226,6 +3253,20 @@ export class SessionTools {
 		// An owned in-band dialect renders the tools into the system prompt: a tool change rewrites it. Pruned
 		// descriptions ride the system prompt's catalogue too: a carried tool would arrive undescribed.
 		return wire?.dialect === undefined && wire?.pruned !== true;
+	}
+
+	/**
+	 * Whether carrying `toolNames` leaves the cached prefix intact. OpenAI appends a new tool's definition
+	 * after it. Anthropic needs every definition in the top-level `tools`, and declaring one the head never
+	 * did loses the cached messages (measured: 10 of 10 requests in session logs, 150K-580K tokens each);
+	 * withdrawing a declared tool, or bringing one back, does not.
+	 */
+	#carryKeepsPrefix(model: Model, toolNames: readonly string[]): boolean {
+		if (sendsAdditionalTools(model)) return true;
+		const wire = this.#heads.get(wireModelKey(model))?.wire;
+		if (!wire) return false;
+		const declared = new Set([...wire.tools, ...wire.standby].map(tool => tool.name));
+		return toolNames.every(name => declared.has(name));
 	}
 
 	/**

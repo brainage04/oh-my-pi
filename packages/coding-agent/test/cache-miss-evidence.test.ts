@@ -140,6 +140,16 @@ describe("recorded cache miss evidence in the transcript reader", () => {
 		manager.appendMessage(response(false, 2));
 		expect(render(manager)).toContain(label);
 	});
+	it("names the compaction, not the prompt change that waited for it", () => {
+		const manager = SessionManager.inMemory();
+		request(manager, "first");
+		const kept = manager.appendMessage(response(true, 1));
+		manager.appendCompaction("summary", undefined, kept, 100_000);
+		request(manager, "second");
+		manager.appendMessage(response(false, 2));
+		expect(render(manager)).toContain("History compacted");
+		expect(render(manager)).not.toContain("system prompt changed");
+	});
 	it("binds serving scope to the billed response, not the next routing pin", () => {
 		const manager = SessionManager.inMemory();
 		const first = response(true, 1, { servingCredentialHash: "account-a" });

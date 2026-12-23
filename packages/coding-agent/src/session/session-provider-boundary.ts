@@ -11,6 +11,7 @@ import type {
 	UserContentBlock,
 } from "@oh-my-pi/pi-ai";
 import { serviceTierFamily } from "@oh-my-pi/pi-ai";
+import { claudeBillingHeaderPrefix } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import type { Settings } from "../config/settings";
@@ -105,8 +106,12 @@ export class SessionProviderBoundary {
 		let effortConfigDigest: string | null | undefined;
 		let systemPrompt: string[] | undefined;
 		if (model.api === "anthropic-messages" && !(model as Model<"anthropic-messages">).compat.bedrockMessagesApi) {
-			if (payload.system !== undefined) systemPrompt = requestPromptText(payload.system, "text");
-			else if (!isRecord(payload.thread) || payload.thread.type !== "continue") systemPrompt = [];
+			if (payload.system !== undefined) {
+				// Claude's billing line changes with every request and is not part of the cached prompt.
+				systemPrompt = requestPromptText(payload.system, "text")?.filter(
+					text => !text.startsWith(claudeBillingHeaderPrefix),
+				);
+			} else if (!isRecord(payload.thread) || payload.thread.type !== "continue") systemPrompt = [];
 		} else if (model.api === "openai-responses" || model.api === "openai-codex-responses") {
 			if (
 				!payload.previous_response_id &&

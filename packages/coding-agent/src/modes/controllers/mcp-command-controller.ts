@@ -637,7 +637,9 @@ export class MCPCommandController {
 					.filter(t => t.mcpServerName === name && session.getToolByName(t.name))
 					.map(t => t.name);
 				if (toActivate.length > 0) {
-					await session.setActiveToolsByName([...new Set([...session.getEnabledToolNames(), ...toActivate])]);
+					await session.setActiveToolsByName([...new Set([...session.getEnabledToolNames(), ...toActivate])], {
+						userInitiated: true,
+					});
 				}
 			}
 
