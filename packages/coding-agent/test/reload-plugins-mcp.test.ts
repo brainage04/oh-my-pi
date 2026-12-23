@@ -41,7 +41,7 @@ async function reloadPlugins(cwd: string, settingsValues: Record<string, unknown
 		effectiveExtensionRoots: EXTENSION_ROOTS,
 		getEvalPreludes: () => [],
 		getActiveToolNames: () => [],
-		refreshMCPTools: vi.fn(async (_tools: unknown) => {}),
+		refreshMCPTools: vi.fn(async (_tools: unknown, _options?: { userInitiated?: boolean }) => {}),
 		setMCPPromptCommands: vi.fn((_commands: unknown) => {}),
 	};
 	const showStatus = vi.fn((_message: string) => {});
@@ -78,7 +78,7 @@ describe("/reload keep runtime refresh", () => {
 
 		expect(mcpManager.disconnectAll).toHaveBeenCalledTimes(1);
 		expect(mcpManager.discoverAndConnect).toHaveBeenCalledTimes(1);
-		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools]]);
+		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools, { userInitiated: true }]]);
 		expect(session.setMCPPromptCommands.mock.calls).toEqual([[[]]]);
 		expect(showStatus).toHaveBeenCalledTimes(1);
 		const status = showStatus.mock.calls[0]?.[0];

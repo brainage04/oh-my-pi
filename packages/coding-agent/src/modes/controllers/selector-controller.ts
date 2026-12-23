@@ -811,7 +811,7 @@ export class SelectorController {
 				extensionRoots: () => this.ctx.session.effectiveExtensionRoots,
 				mcpManager: this.ctx.mcpManager,
 				eventBus: this.ctx.eventBus,
-				onMcpToolsChanged: tools => this.ctx.session.refreshMCPTools(tools),
+				onMcpToolsChanged: tools => this.ctx.session.refreshMCPTools(tools, { userInitiated: true }),
 				browserMcpFilterEnabled: () =>
 					this.ctx.session.getEvalPreludes().some(definition => definition.name === "browser"),
 			}),

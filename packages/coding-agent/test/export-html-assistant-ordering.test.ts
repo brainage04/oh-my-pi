@@ -346,7 +346,13 @@ describe("HTML export billed attempts", () => {
 				cacheWrite: 0,
 				totalTokens: premiumOnly ? 0 : 940,
 				premiumRequests: premiumOnly ? 1 : 0,
-				cost: { input: premiumOnly ? 0 : 0.25, output: 0, cacheRead: 0, cacheWrite: 0, total: premiumOnly ? 0 : 0.25 },
+				cost: {
+					input: premiumOnly ? 0 : 0.25,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: premiumOnly ? 0 : 0.25,
+				},
 			},
 		});
 		const marker: SessionEntry = {
@@ -361,9 +367,14 @@ describe("HTML export billed attempts", () => {
 		const next = messageEntry("next", "marker", { role: "user", content: "Continue" });
 		const rendered = renderExportViewer([user, attempt, marker, next], "next");
 		expect(rendered.document.querySelectorAll(".assistant-message")).toHaveLength(1);
-		if (!premiumOnly) expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("$0.250000");
-		expect(rendered.document.getElementById("messages")?.textContent).toMatch(/Try again.*Provider stopped.*Continue/s);
-		expect(rendered.document.getElementById("header-container")?.textContent).toContain(premiumOnly ? "$0.000" : "$0.250");
+		if (!premiumOnly)
+			expect(rendered.document.querySelector(".assistant-message")?.textContent).toContain("$0.250000");
+		expect(rendered.document.getElementById("messages")?.textContent).toMatch(
+			/Try again.*Provider stopped.*Continue/s,
+		);
+		expect(rendered.document.getElementById("header-container")?.textContent).toContain(
+			premiumOnly ? "$0.000" : "$0.250",
+		);
 		const attemptRow = rows(rendered).find(row => row.dataset.id === "attempt");
 		expect(attemptRow).toBeDefined();
 		expect(attemptRow?.classList.contains("in-path")).toBe(false);

@@ -6,7 +6,7 @@ import type { MCPDiscoverOptions, MCPLoadResult, MCPManager } from "./manager";
 /** The session surface an MCP reconnect rebinds. */
 export interface MCPReloadHost {
 	setMCPPromptCommands(commands: LoadedCustomCommand[]): void;
-	refreshMCPTools(mcpTools: CustomTool[]): Promise<void>;
+	refreshMCPTools(mcpTools: CustomTool[], options?: { userInitiated?: boolean }): Promise<void>;
 }
 
 /**
@@ -27,6 +27,6 @@ export async function reconnectMCPServers(
 	// keep stale env/command after reload.
 	clearFsCache();
 	const result = await manager.discoverAndConnect(options);
-	await host.refreshMCPTools(manager.getTools());
+	await host.refreshMCPTools(manager.getTools(), { userInitiated: true });
 	return result;
 }

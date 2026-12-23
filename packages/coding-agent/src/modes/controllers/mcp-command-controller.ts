@@ -568,7 +568,7 @@ export class MCPCommandController {
 			if (state === "connected") {
 				// Connection may complete after initial reload; rebind runtime MCP tools now.
 				try {
-					await this.#ctx.session.refreshMCPTools(manager.getTools());
+					await this.#ctx.session.refreshMCPTools(manager.getTools(), { userInitiated: true });
 					status.set(fg("success", `${sym("status.enabled")} Connected to "${safeName}"`));
 				} catch (error) {
 					const safeError = sanitizeMcpStatusText(errorMessage(error), TRUNCATE_LENGTHS.CONTENT);
@@ -604,7 +604,7 @@ export class MCPCommandController {
 		if (!manager || manager.getConnectionStatus(name) !== "disconnected") return;
 		await manager.connectServers({ [name]: config }, {});
 		if (manager.getConnectionStatus(name) === "connected") {
-			await this.#ctx.session.refreshMCPTools(manager.getTools());
+			await this.#ctx.session.refreshMCPTools(manager.getTools(), { userInitiated: true });
 		}
 	}
 
@@ -1074,7 +1074,7 @@ export class MCPCommandController {
 		}
 		// Re-registers tools and preserves the user's prior MCP tool selection (activating all discovered
 		// tools would broaden it).
-		await this.#ctx.session.refreshMCPTools(manager.getTools());
+		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userInitiated: true });
 		const toolCount = manager.getTools().filter(t => t.mcpServerName === name).length;
 		this.#showLines([
 			"\n",
@@ -1093,12 +1093,12 @@ export class MCPCommandController {
 		});
 		const config = configs[name];
 		if (!config) {
-			await this.#ctx.session.refreshMCPTools(manager.getTools());
+			await this.#ctx.session.refreshMCPTools(manager.getTools(), { userInitiated: true });
 			return;
 		}
 		const source = sources[name];
 		const result = await manager.connectServers({ [name]: config }, source ? { [name]: source } : {});
-		await this.#ctx.session.refreshMCPTools(manager.getTools());
+		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userInitiated: true });
 		this.#showMCPConnectionErrors(result.errors);
 	}
 

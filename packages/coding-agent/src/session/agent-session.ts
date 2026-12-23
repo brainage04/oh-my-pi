@@ -674,6 +674,7 @@ import {
 	type HeadFold,
 	type PersistedHead,
 	type PersistedHeadData,
+	securityKey,
 	persistedHeadOf,
 	SessionTools,
 	type SessionToolsHost,
@@ -8050,6 +8051,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			systemPrompt: [...fold.systemPrompt],
 			wire: fold.wire,
 			parameterHashes: fold.parameterHashes,
+			security: securityKey(this.settings),
 		};
 		this.sessionManager.appendCustomEntry(COMMITTED_HEAD_CUSTOM_TYPE, data);
 	}
@@ -9808,8 +9810,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/** Replaces connected MCP tools, enabling new names without changing existing selections. */
-	refreshMCPTools(mcpTools: CustomTool[]): Promise<void> {
-		return this.#tools.refreshMCPTools(mcpTools);
+	refreshMCPTools(mcpTools: CustomTool[], options?: { userInitiated?: boolean }): Promise<void> {
+		return this.#tools.refreshMCPTools(mcpTools, options);
 	}
 
 	/**

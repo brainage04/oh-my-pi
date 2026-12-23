@@ -252,7 +252,12 @@ describe("discarding a failed turn on a long session", () => {
 					sampling: latestSampling,
 				});
 			} else {
-				expect(reloaded.getEntries().filter(entry => entry.type === "sampling_change").at(-1)).toMatchObject({
+				expect(
+					reloaded
+						.getEntries()
+						.filter(entry => entry.type === "sampling_change")
+						.at(-1),
+				).toMatchObject({
 					activeLeafId: parentId,
 					parentId,
 					sampling,
@@ -488,7 +493,9 @@ describe("partial forks of discarded billed turns", () => {
 				expect(reloaded.getBranch().map(entry => entry.id)).toEqual(expectedBranch);
 				const attempt = expect.objectContaining({ role: "assistant", errorMessage: "Provider stopped" });
 				expect(
-					reloaded.buildSessionContext({ transcript: true }).messages.filter(message => message.role === "assistant"),
+					reloaded
+						.buildSessionContext({ transcript: true })
+						.messages.filter(message => message.role === "assistant"),
 				).toEqual([attempt]);
 				expect(reloaded.buildSessionContext().messages).not.toContainEqual(attempt);
 				expect(reloaded.getUsageStatistics()).toEqual(expectedUsage);
@@ -506,33 +513,53 @@ describe("partial forks of discarded billed turns", () => {
 		using tempDir = TempDir.createSync("@pi-discard-unordered-");
 		const timestamp = "2026-01-01T00:00:00.000Z";
 		const user = (id: string, parentId: string | null) => ({
-			type: "message", id, parentId, timestamp,
+			type: "message",
+			id,
+			parentId,
+			timestamp,
 			message: { role: "user", content: id, timestamp: 1 },
 		});
 		const attempt = {
-			type: "message", id: "attempt", parentId: "child", timestamp,
+			type: "message",
+			id: "attempt",
+			parentId: "child",
+			timestamp,
 			message: {
-				role: "assistant", content: [], api: "anthropic-messages", provider: "anthropic",
-				model: "claude-sonnet-4-5", stopReason: "error", errorMessage: "Provider stopped",
-				usage: { ...USAGE, cost: { ...USAGE.cost, total: 0.25 } }, timestamp: 2,
+				role: "assistant",
+				content: [],
+				api: "anthropic-messages",
+				provider: "anthropic",
+				model: "claude-sonnet-4-5",
+				stopReason: "error",
+				errorMessage: "Provider stopped",
+				usage: { ...USAGE, cost: { ...USAGE.cost, total: 0.25 } },
+				timestamp: 2,
 			},
 		};
 		const marker = {
-			type: "branch_summary", id: "marker", parentId: "child", timestamp,
-			fromId: "attempt", summary: "",
+			type: "branch_summary",
+			id: "marker",
+			parentId: "child",
+			timestamp,
+			fromId: "attempt",
+			summary: "",
 			details: { kind: "discarded-entry-branch", discardedEntryId: "attempt" },
 		};
 		const leafId = discarded ? "marker" : "child";
 		const entries = [
-			user("root", null), user("child", "parent"),
+			user("root", null),
+			user("child", "parent"),
 			...(discarded ? [attempt, marker] : []),
-			user("parent", "root"), user("later", leafId),
+			user("parent", "root"),
+			user("later", leafId),
 		];
 		const sourceFile = `${tempDir.path()}/source.jsonl`;
-		fs.writeFileSync(sourceFile, [
-			{ type: "session", version: 3, id: "unordered", timestamp, cwd: tempDir.path() },
-			...entries,
-		].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+		fs.writeFileSync(
+			sourceFile,
+			[{ type: "session", version: 3, id: "unordered", timestamp, cwd: tempDir.path() }, ...entries]
+				.map(entry => JSON.stringify(entry))
+				.join("\n") + "\n",
+		);
 		const manager = await SessionManager.open(sourceFile, tempDir.path());
 		try {
 			const forkFile = manager.createBranchedSession(leafId);
@@ -545,10 +572,15 @@ describe("partial forks of discarded billed turns", () => {
 				expect(reloaded.getBranch().map(entry => entry.id)).toEqual(expectedBranch);
 				expect(reloaded.getEntries().map(entry => entry.id)).toEqual(entries.slice(0, -1).map(entry => entry.id));
 				expect(
-					reloaded.buildSessionContext().messages.filter(message => message.role === "user").map(message => message.content),
+					reloaded
+						.buildSessionContext()
+						.messages.filter(message => message.role === "user")
+						.map(message => message.content),
 				).toEqual(["root", "parent", "child"]);
 				expect(
-					reloaded.buildSessionContext({ transcript: true }).messages.filter(message => message.role === "assistant"),
+					reloaded
+						.buildSessionContext({ transcript: true })
+						.messages.filter(message => message.role === "assistant"),
 				).toHaveLength(discarded ? 1 : 0);
 				expect(reloaded.getUsageStatistics().cost).toBe(discarded ? 0.25 : 0);
 			} finally {

@@ -1,17 +1,25 @@
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as path from "node:path";
+import type { Model } from "@oh-my-pi/pi-ai";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgFindEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { YAML } from "bun";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
-const CLAUDE = getBundledModel("anthropic", "claude-opus-5-6");
+function bundled(provider: "anthropic" | "openai-codex" | "openai", id: string): Model {
+	const model = getBundledModel(provider, id) as Model | undefined;
+	if (!model) throw new Error(`no bundled model ${provider}/${id}`);
+	return model;
+}
+
+const CLAUDE = bundled("anthropic", "claude-opus-5-5");
 /** Its prompt cache never expires. */
-const CODEX = getBundledModel("openai-codex", "gpt-6.3-astra");
-const GPT = getBundledModel("openai", "gpt-4o-mini");
+const CODEX = bundled("openai-codex", "gpt-5.6-luna");
+const GPT = bundled("openai", "gpt-4o-mini");
 const HOUR_MS = 60 * 60_000;
 
 const BEFORE = {
@@ -43,34 +51,53 @@ describe("config file edits under a running session", () => {
 		setSystemTime();
 	});
 
-	async function start(model = CLAUDE) {
+	async function start(model: Model = CLAUDE) {
 		const kit = new LeanSessionKit("pi-stable-head-", { keys: ["anthropic", "openai-codex", "openai"] });
 		kits.push(kit);
 		const configPath = path.join(kit.dir.path(), "config.yml");
 		const write = (config: Record<string, unknown>) => Bun.write(configPath, YAML.stringify(config));
 		await write(BEFORE);
 		const settings = await Settings.loadIsolated({ cwd: kit.dir.path(), agentDir: kit.dir.path() });
-		const session = await kit.start({ settings, model });
+		const sessionDir = kit.dir.join("sessions");
+		const sessionManager = SessionManager.create(kit.dir.path(), sessionDir);
+		const session = await kit.start({ settings, model, sessionManager });
 		const sent: SentHead[] = [];
-		vi.spyOn(session.agent, "streamFn").mockImplementation((requestModel, context, options) => {
-			sent.push({
-				systemPrompt: [...(context.systemPrompt ?? [])],
-				tools: JSON.stringify(context.tools),
-				toolNames: (context.tools ?? []).map(tool => tool.name),
+		const capture = (target: AgentSession) =>
+			vi.spyOn(target.agent, "streamFn").mockImplementation((requestModel, context, options) => {
+				sent.push({
+					systemPrompt: [...(context.systemPrompt ?? [])],
+					tools: JSON.stringify(context.tools),
+					toolNames: (context.tools ?? []).map(tool => tool.name),
+				});
+				return createMockModel({
+					id: requestModel.id,
+					provider: requestModel.provider,
+					responses: [{ content: ["ok"], usage: { input: 10, cacheWrite: 100_000 } }],
+				}).stream(requestModel, context, options);
 			});
-			return createMockModel({
-				id: requestModel.id,
-				provider: requestModel.provider,
-				responses: [{ content: ["ok"], usage: { input: 10, cacheWrite: 100_000 } }],
-			}).stream(requestModel, context, options);
-		});
 		const edit = async (config: Record<string, unknown>) => {
 			await write(config);
 			await settings.reloadFromDisk();
 			await settle(session);
 		};
+		capture(session);
+		/** Opens the same transcript in a new process, after `config` was written while none had it open. */
+		const resume = async (config: Record<string, unknown>) => {
+			await sessionManager.flush();
+			const file = sessionManager.getSessionFile();
+			if (!file) throw new Error("the session has no transcript file");
+			await session.dispose();
+			await write(config);
+			const resumed = await kit.start({
+				settings: await Settings.loadIsolated({ cwd: kit.dir.path(), agentDir: kit.dir.path() }),
+				model,
+				sessionManager: await SessionManager.open(file, sessionDir),
+			});
+			capture(resumed);
+			return resumed;
+		};
 		await session.prompt("first");
-		return { session, settings, sent, edit };
+		return { session, settings, sent, edit, resume };
 	}
 
 	/** Lets setting listeners (microtask-queued, some chained) finish their registry mutations. */
@@ -157,6 +184,51 @@ describe("config file edits under a running session", () => {
 		await session.prompt("second");
 
 		expect(sent[1]!.toolNames).toContain("find");
+	});
+
+	it.each([
+		["Claude", CLAUDE],
+		["Codex", CODEX],
+		["GPT", GPT],
+	] as const)("refuses a tool switched off in the session itself without losing the cache (%s)", async (_l, model) => {
+		const { session, settings, sent, edit } = await start(model);
+		await edit({ ...BEFORE, find: { enabled: "on" } });
+		await session.newSession();
+		await session.prompt("with find");
+		cfgFindEnabled.override(settings, "off");
+		await settle(session);
+		await session.prompt("without find");
+
+		expect(session.getActiveToolNames()).not.toContain("find");
+		expect(sent.at(-2)!.toolNames).toContain("find");
+		expect(sent.at(-1)!.systemPrompt).toEqual(sent.at(-2)!.systemPrompt);
+	});
+
+	it("declares a tool switched on under one model when returning to another whose cache is warm", async () => {
+		const { session, settings, sent } = await start(CODEX);
+		await session.setModel(CLAUDE);
+		await session.prompt("on Claude");
+		cfgFindEnabled.override(settings, "on");
+		await settle(session);
+		await session.prompt("find on Claude");
+		await session.setModel(CODEX);
+		await session.prompt("back on Codex");
+
+		expect(sent.at(-2)!.toolNames).toContain("find");
+		expect(sent.at(-1)!.toolNames).toContain("find");
+	});
+
+	it.each([
+		["a changed security setting", { ...BEFORE, security: { enabled: true } }, true],
+		["any other edit", AFTER, false],
+	] as const)("resumes a warm session and applies at once only %s", async (_label, config, applied) => {
+		const { sent, resume } = await start(CODEX);
+		const resumed = await resume(config);
+		await resumed.prompt("second");
+
+		expect(sent).toHaveLength(2);
+		if (applied) expect(sent[1]!.systemPrompt.join("\n")).toContain("security://");
+		else expect(sent[1]).toEqual(sent[0]!);
 	});
 
 	it("applies an edited security setting at once", async () => {

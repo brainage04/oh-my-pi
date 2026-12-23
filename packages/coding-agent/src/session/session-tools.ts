@@ -109,6 +109,7 @@ import { PROVIDER_REQUEST_CACHE_STATE_CUSTOM_TYPE, type SessionEntry } from "./s
 import type { SessionManager } from "./session-manager";
 import { carriesToolChanges, sendsAdditionalTools } from "@oh-my-pi/pi-ai/utils/tool-carry";
 import { cfgApplyToolChangesImmediately } from "./context-settings";
+import { cfgSecretsEnabled } from "../secrets/settings";
 import { cfgDisabledExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import {
 	cfgExternalThinking,
@@ -559,6 +560,13 @@ export interface PersistedHeadData {
 	 * still tells the model about a schema that changed under the same name. Absent in older entries.
 	 */
 	readonly parameterHashes?: Readonly<Record<string, string>>;
+	/** {@link securityKey} the head was rendered under. Absent in older entries. */
+	readonly security?: string;
+}
+
+/** The settings whose prompt guidance must never wait for a fold (`sdk.ts` forces one when they change live). */
+export function securityKey(settings: Settings): string {
+	return `${cfgSecurityEnabled.get(settings)}|${cfgSecretsEnabled.get(settings)}`;
 }
 
 /** A {@link PersistedHeadData} as read back, with its {@link headHashes} (computed on read, not stored). */
@@ -581,6 +589,7 @@ export function persistedHeadOf(data: unknown): PersistedHead | undefined {
 		}
 	}
 	const version = typeof data.version === "string" ? data.version : undefined;
+	const security = typeof data.security === "string" ? data.security : undefined;
 	const wire = data.wire;
 	if (wire === undefined) {
 		return {
@@ -589,6 +598,7 @@ export function persistedHeadOf(data: unknown): PersistedHead | undefined {
 			systemPrompt,
 			wire: undefined,
 			parameterHashes,
+			security,
 			...headHashes(systemPrompt, undefined),
 		};
 	}
@@ -610,6 +620,7 @@ export function persistedHeadOf(data: unknown): PersistedHead | undefined {
 		systemPrompt,
 		wire: restored,
 		parameterHashes,
+		security,
 		...headHashes(systemPrompt, restored),
 	};
 }
@@ -681,6 +692,8 @@ export class SessionTools {
 	readonly #heads = new Map<string, CommittedHead>();
 	/** Model the current committed head was folded for; undefined before the first fold. */
 	#headModelKey: string | undefined;
+	/** Top-level tools the user switched on in this session; every head must declare them at its next use. */
+	readonly #userTools = new Set<string>();
 	/** Live state changed since the current head was folded, and the change is held. */
 	#headDrift = false;
 	/** `provider\0modelId` of models whose provider refused to carry tool changes ({@link noteToolCarryRefused}). */
@@ -1802,7 +1815,8 @@ export class SessionTools {
 	/**
 	 * Applies an enabled tool set: executable tools follow at once; the head folds only when
 	 * `foldCause` is given or a fold is allowed (see {@link #headFoldAllowed}), else the change is held.
-	 * `userInitiated` marks a switch the user made in this session: it reaches the model at once.
+	 * `userInitiated` marks a switch the user made in this session: a tool it adds reaches every model at
+	 * its next request ({@link #userToolUndeclared}). One it removes needs no fold, since calls are refused.
 	 */
 	async #applyActiveToolsByName(
 		toolNames: string[],
@@ -1890,14 +1904,19 @@ export class SessionTools {
 			this.#computeAppliedToolSignature(validToolNames, tools, mountedTools),
 		);
 		const changed = signature !== this.#headSignature;
-		// `context.applyToolChangesImmediately` and the user's own switches trade the cached prefix for
+		const rosterChanged = !samePromptBlocks(validToolNames, previousActiveToolNames);
+		this.#trackUserTools(validToolNames, previousActiveToolNames, userInitiated);
+		// `context.applyToolChangesImmediately` and a tool the user switched on trade the cached prefix for
 		// tools that apply at once.
 		const model = this.#host.model();
 		const carries = model !== undefined && this.#carries(model);
-		const rosterChanged = !samePromptBlocks(validToolNames, previousActiveToolNames);
-		const atOnce =
-			cfgApplyToolChangesImmediately.get(this.#host.settings) === true || (userInitiated && rosterChanged);
-		const fold = (force || changed) && (this.#headFoldAllowed(force) || (atOnce && !carries));
+		const carryIsFree = carries && this.#carryKeepsPrefix(model, validToolNames);
+		const immediate = cfgApplyToolChangesImmediately.get(this.#host.settings) === true;
+		const fold =
+			(force || changed) &&
+			(this.#headFoldAllowed(force) ||
+				(immediate && !carries) ||
+				(!carryIsFree && this.#userToolUndeclared(validToolNames)));
 		// A new model's first head reuses the rendered prompt when nothing it renders from changed.
 		const reusePrompt =
 			foldCause === "model" && !changed && candidate.modelPrompt === this.#promptSurface.modelPrompt;
@@ -1941,7 +1960,7 @@ export class SessionTools {
 		} else if (changed || rosterChanged) {
 			// A carried removal undone matches the head's signature again, but not the roster it last carried.
 			if (changed) this.#headDrift = true;
-			if (carries && (atOnce || this.#carryKeepsPrefix(model, validToolNames))) {
+			if (carryIsFree || (immediate && carries)) {
 				this.#commitHead(undefined, "tool-change", true);
 			}
 		}
@@ -1973,6 +1992,24 @@ export class SessionTools {
 				.mappings.filter(mapping => docsPlan.catalog.has(mapping.name))
 				.map(mapping => mapping.name),
 		);
+	}
+
+	/** Remembers the top-level tools the user switched on, and forgets those no longer enabled. */
+	#trackUserTools(live: readonly string[], previous: readonly string[], userInitiated: boolean): void {
+		for (const name of this.#userTools) if (!live.includes(name)) this.#userTools.delete(name);
+		if (!userInitiated) return;
+		const removesOnly = live.length < previous.length && live.every(name => previous.includes(name));
+		if (removesOnly) return;
+		// A background refresh may have enabled the tool just before the user's own call did.
+		const declared = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
+		for (const name of live) if (!declared?.activeToolNames.includes(name)) this.#userTools.add(name);
+	}
+
+	/** Whether the current head lacks a tool the user switched on, so the model cannot call it yet. */
+	#userToolUndeclared(live: readonly string[]): boolean {
+		if (this.#userTools.size === 0) return false;
+		const head = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
+		return head !== undefined && live.some(name => this.#userTools.has(name) && !head.activeToolNames.includes(name));
 	}
 
 	/**
@@ -2156,10 +2193,14 @@ export class SessionTools {
 	 * The fold sequence a persisted head counts as folded at: the restart, so a fold needs a forced event
 	 * or a cold cache. A head another omp version rendered (or one without a version) counts as folded
 	 * before the restart's forced events: an upgrade is a forced event, so it folds at its next use when
-	 * this version renders different bytes, and an identical render keeps its cache.
+	 * this version renders different bytes, and an identical render keeps its cache. So is a security
+	 * setting changed while no process had the transcript open.
 	 */
 	#persistedFoldedAtSeq(persisted: PersistedHead): number {
-		return persisted.version === VERSION ? this.#restartSeq : this.#restartSeq - 1;
+		const current =
+			persisted.version === VERSION &&
+			(persisted.security === undefined || persisted.security === securityKey(this.#host.settings));
+		return current ? this.#restartSeq : this.#restartSeq - 1;
 	}
 
 	/** Makes `head` (folded earlier for the now-current model) the committed head again, bytes unchanged. */
@@ -2199,8 +2240,12 @@ export class SessionTools {
 				this.#commitHead(undefined, "start");
 				return;
 			}
-			if (!this.#headDrift || !this.#headFoldAllowed(false)) return;
-			await this.#applyActiveToolsByName(this.getEnabledToolNames(), reusable ? "model" : "fold");
+			if (!this.#headDrift) return;
+			if (this.#headFoldAllowed(false)) {
+				await this.#applyActiveToolsByName(this.getEnabledToolNames(), reusable ? "model" : "fold");
+			} else if (this.#userToolUndeclared(this.getActiveToolNames())) {
+				await this.#applyActiveToolsByName(this.getEnabledToolNames());
+			}
 		});
 	}
 
@@ -2287,6 +2332,7 @@ export class SessionTools {
 	 */
 	restartHeads(restored: PersistedHead | undefined): void {
 		this.#heads.clear();
+		this.#userTools.clear();
 		this.#requestCacheStateScan = undefined;
 		this.#headDrift = true;
 		this.#restartSeq = this.#host.forcedSeq();
@@ -2471,7 +2517,9 @@ export class SessionTools {
 		if (!head) return undefined;
 		// Held drift a fold may now absorb (a forced event since, a cold cache) folds before this
 		// request's model call: it declares the live roster itself, so there is nothing to tell.
-		if (this.#headDrift && this.#headFoldAllowed(false)) return undefined;
+		if (this.#headDrift && (this.#headFoldAllowed(false) || this.#userToolUndeclared(this.getActiveToolNames()))) {
+			return undefined;
+		}
 		const declared = new Set(head.activeToolNames);
 		const liveTools = this.#host.agent.state.tools;
 		const live = liveTools.map(tool => tool.name);
@@ -3481,14 +3529,14 @@ export class SessionTools {
 	 * so an older asynchronous prompt rebuild cannot commit after a newer catalog
 	 * snapshot. During vibe mode, new tools wait for vibe exit.
 	 */
-	refreshMCPTools(mcpTools: CustomTool[]): Promise<void> {
+	refreshMCPTools(mcpTools: CustomTool[], { userInitiated = false }: { userInitiated?: boolean } = {}): Promise<void> {
 		const snapshot = [...mcpTools];
 		return this.runToolRegistryMutation(() =>
-			this.#host.isDisposed() ? Promise.resolve() : this.#applyMCPToolRefresh(snapshot),
+			this.#host.isDisposed() ? Promise.resolve() : this.#applyMCPToolRefresh(snapshot, userInitiated),
 		);
 	}
 
-	async #applyMCPToolRefresh(mcpTools: CustomTool[]): Promise<void> {
+	async #applyMCPToolRefresh(mcpTools: CustomTool[], userInitiated: boolean): Promise<void> {
 		const previousMcpTools = new Map<string, AgentTool>();
 		for (const [name, tool] of this.#toolRegistry) {
 			if (isMCPToolName(name)) previousMcpTools.set(name, tool);
@@ -3537,7 +3585,7 @@ export class SessionTools {
 			}
 		}
 		try {
-			await this.#applyActiveToolsByName(nextActive);
+			await this.#applyActiveToolsByName(nextActive, undefined, undefined, userInitiated);
 			if (this.#host.isDisposed()) {
 				restorePreviousMcpTools();
 			} else {
