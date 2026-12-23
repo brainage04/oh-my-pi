@@ -24,7 +24,7 @@ export function createExtensionDashboardRuntime(options: {
 	extensionRoots?: () => EffectiveExtensionRoots;
 	mcpManager?: MCPManager;
 	eventBus?: EventBus;
-	onMcpToolsChanged?: (tools: CustomTool[]) => Promise<void> | void;
+	onMcpToolsChanged?: (tools: CustomTool[], options?: { userServers?: readonly string[] }) => Promise<void> | void;
 	browserMcpFilterEnabled?: () => boolean;
 }): ExtensionDashboardRuntime {
 	const { cwd, settings, extensionRoots, mcpManager, eventBus, onMcpToolsChanged, browserMcpFilterEnabled } = options;

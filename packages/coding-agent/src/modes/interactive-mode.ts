@@ -4797,7 +4797,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (restored?.goal) {
 				const enabledTools = this.session.getEnabledToolNames();
 				if (!enabledTools.includes("goal")) this.#goalToolAddedByMode = true;
-				await this.session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], { userInitiated: true });
+				await this.session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], {
+					userSelected: ["goal"],
+				});
 			}
 			this.#updateGoalModeStatus();
 			return;
@@ -5041,7 +5043,7 @@ export class InteractiveMode implements InteractiveModeContext {
 						objective: options.objective ?? "",
 						tokenBudget: options.tokenBudget,
 					});
-			await this.session.setActiveToolsByName(goalTools, { userInitiated: true });
+			await this.session.setActiveToolsByName(goalTools, { userSelected: ["goal"] });
 		} catch (error) {
 			this.#goalToolAddedByMode = ownedGoalTool;
 			// The journaled goal must not stay active without its tool, or every later entry is refused.
@@ -6029,7 +6031,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			const enabledTools = this.session.getEnabledToolNames();
 			if (!enabledTools.includes("goal")) {
 				this.#goalToolAddedByMode = true;
-				await this.session.setActiveToolsByName([...enabledTools, "goal"], { userInitiated: true });
+				await this.session.setActiveToolsByName([...enabledTools, "goal"], { userSelected: ["goal"] });
 			}
 			this.#guidedGoalInterviewActive = true;
 

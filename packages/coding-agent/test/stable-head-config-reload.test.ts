@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as path from "node:path";
+import { type } from "@oh-my-pi/omptype";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgFindEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
@@ -215,6 +217,57 @@ describe("config file edits under a running session", () => {
 		await session.prompt("back on Codex");
 
 		expect(sent.at(-2)!.toolNames).toContain("find");
+		expect(sent.at(-1)!.toolNames).toContain("find");
+	});
+
+	const mcpTool = (server: string): CustomTool => ({
+		name: `mcp__${server}_lookup`,
+		label: `${server}/lookup`,
+		description: "lookup",
+		parameters: type({}),
+		mcpServerName: server,
+		mcpToolName: "lookup",
+		async execute() {
+			return { content: [{ type: "text", text: "ok" }] };
+		},
+	});
+
+	it("declares a server the user connected, also when its tools arrive later, but not one that connects by itself", async () => {
+		const { session, sent, edit } = await start(CODEX);
+		// Without bash there is no command transport: MCP tools are declared like any other.
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		await session.prompt("fresh");
+		await session.refreshMCPTools([mcpTool("background")]);
+		await session.prompt("second");
+		expect(sent.at(-1)).toEqual(sent.at(-2)!);
+
+		// The user connects `slow`; nothing has arrived yet, and unrelated held changes stay held.
+		await edit(AFTER);
+		await session.refreshMCPTools([mcpTool("background")], { userServers: ["slow"] });
+		await session.prompt("third");
+		expect(sent.at(-1)).toEqual(sent.at(-2)!);
+
+		await session.refreshMCPTools([mcpTool("background"), mcpTool("slow")]);
+		await session.prompt("fourth");
+		expect(sent.at(-1)!.toolNames).toContain("mcp__slow_lookup");
+	});
+
+	it("declares a tool switched off and on again to a warm model that never had it", async () => {
+		const { session, settings, sent } = await start(CODEX);
+		await session.setModel(CLAUDE);
+		cfgFindEnabled.override(settings, "on");
+		await settle(session);
+		await session.prompt("on Claude");
+		cfgFindEnabled.override(settings, "off");
+		await settle(session);
+		await session.prompt("without");
+		cfgFindEnabled.override(settings, "on");
+		await settle(session);
+		await session.prompt("with again");
+		await session.setModel(CODEX);
+		await session.prompt("back on Codex");
+
 		expect(sent.at(-1)!.toolNames).toContain("find");
 	});
 

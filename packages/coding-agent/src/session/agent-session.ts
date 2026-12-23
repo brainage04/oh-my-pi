@@ -9706,7 +9706,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/** Selects enabled tools, ignoring names absent from the registry. */
-	setActiveToolsByName(toolNames: string[], options?: { userInitiated?: boolean }): Promise<void> {
+	setActiveToolsByName(toolNames: string[], options?: { userSelected?: readonly string[] }): Promise<void> {
 		return this.#tools.setActiveToolsByName(toolNames, options);
 	}
 
@@ -9810,7 +9810,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/** Replaces connected MCP tools, enabling new names without changing existing selections. */
-	refreshMCPTools(mcpTools: CustomTool[], options?: { userInitiated?: boolean }): Promise<void> {
+	refreshMCPTools(mcpTools: CustomTool[], options?: { userServers?: readonly string[] }): Promise<void> {
 		return this.#tools.refreshMCPTools(mcpTools, options);
 	}
 

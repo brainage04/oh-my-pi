@@ -560,7 +560,7 @@ export interface PersistedHeadData {
 	 * still tells the model about a schema that changed under the same name. Absent in older entries.
 	 */
 	readonly parameterHashes?: Readonly<Record<string, string>>;
-	/** {@link securityKey} the head was rendered under. Absent in older entries. */
+	/** {@link securityKey} the head was rendered under. An entry without one counts as rendered under others. */
 	readonly security?: string;
 }
 
@@ -694,6 +694,8 @@ export class SessionTools {
 	#headModelKey: string | undefined;
 	/** Top-level tools the user switched on in this session; every head must declare them at its next use. */
 	readonly #userTools = new Set<string>();
+	/** MCP servers the user connected whose tools have not arrived yet: a slow connection completes on its own. */
+	readonly #userMcpServers = new Set<string>();
 	/** Live state changed since the current head was folded, and the change is held. */
 	#headDrift = false;
 	/** `provider\0modelId` of models whose provider refused to carry tool changes ({@link noteToolCarryRefused}). */
@@ -1815,14 +1817,14 @@ export class SessionTools {
 	/**
 	 * Applies an enabled tool set: executable tools follow at once; the head folds only when
 	 * `foldCause` is given or a fold is allowed (see {@link #headFoldAllowed}), else the change is held.
-	 * `userInitiated` marks a switch the user made in this session: a tool it adds reaches every model at
-	 * its next request ({@link #userToolUndeclared}). One it removes needs no fold, since calls are refused.
+	 * `userSelected` names the tools the user switched on in this session: they reach every model at its
+	 * next request ({@link #userToolUndeclared}). A tool switched off needs no fold, since calls are refused.
 	 */
 	async #applyActiveToolsByName(
 		toolNames: string[],
 		foldCause?: string,
 		signal?: AbortSignal,
-		userInitiated = false,
+		userSelected: readonly string[] = [],
 	): Promise<void> {
 		const force = foldCause !== undefined;
 		signal?.throwIfAborted();
@@ -1905,7 +1907,7 @@ export class SessionTools {
 		);
 		const changed = signature !== this.#headSignature;
 		const rosterChanged = !samePromptBlocks(validToolNames, previousActiveToolNames);
-		this.#trackUserTools(validToolNames, previousActiveToolNames, userInitiated);
+		this.#trackUserTools(validToolNames, userSelected);
 		// `context.applyToolChangesImmediately` and a tool the user switched on trade the cached prefix for
 		// tools that apply at once.
 		const model = this.#host.model();
@@ -1995,14 +1997,9 @@ export class SessionTools {
 	}
 
 	/** Remembers the top-level tools the user switched on, and forgets those no longer enabled. */
-	#trackUserTools(live: readonly string[], previous: readonly string[], userInitiated: boolean): void {
+	#trackUserTools(live: readonly string[], selected: readonly string[]): void {
 		for (const name of this.#userTools) if (!live.includes(name)) this.#userTools.delete(name);
-		if (!userInitiated) return;
-		const removesOnly = live.length < previous.length && live.every(name => previous.includes(name));
-		if (removesOnly) return;
-		// A background refresh may have enabled the tool just before the user's own call did.
-		const declared = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
-		for (const name of live) if (!declared?.activeToolNames.includes(name)) this.#userTools.add(name);
+		for (const name of selected) if (live.includes(name)) this.#userTools.add(name);
 	}
 
 	/** Whether the current head lacks a tool the user switched on, so the model cannot call it yet. */
@@ -2197,9 +2194,7 @@ export class SessionTools {
 	 * setting changed while no process had the transcript open.
 	 */
 	#persistedFoldedAtSeq(persisted: PersistedHead): number {
-		const current =
-			persisted.version === VERSION &&
-			(persisted.security === undefined || persisted.security === securityKey(this.#host.settings));
+		const current = persisted.version === VERSION && persisted.security === securityKey(this.#host.settings);
 		return current ? this.#restartSeq : this.#restartSeq - 1;
 	}
 
@@ -3056,14 +3051,14 @@ export class SessionTools {
 	/** Selects enabled tools, ignoring names absent from the registry. */
 	setActiveToolsByName(
 		toolNames: string[],
-		{ userInitiated = false }: { userInitiated?: boolean } = {},
+		{ userSelected }: { userSelected?: readonly string[] } = {},
 	): Promise<void> {
 		return this.runToolRegistryMutation(async () => {
 			await this.#applyToolPresentation(
 				normalizeToolNames(toolNames),
 				this.#toolCommands?.mountedNames ?? new Set(),
 				undefined,
-				userInitiated,
+				userSelected,
 			);
 		});
 	}
@@ -3127,14 +3122,14 @@ export class SessionTools {
 		normalized: string[],
 		mounted: ReadonlySet<string>,
 		signal?: AbortSignal,
-		userInitiated = false,
+		userSelected?: readonly string[],
 	): Promise<void> {
 		const previousRuntimeSelectedToolNames = this.#runtimeSelectedToolNames;
 		this.#runtimeSelectedToolNames = new Set(
 			normalized.filter(name => !mounted.has(name) && !this.#transportDemotedNames.has(name)),
 		);
 		try {
-			await this.#applyActiveToolsByName(normalized, undefined, signal, userInitiated);
+			await this.#applyActiveToolsByName(normalized, undefined, signal, userSelected);
 		} catch (error) {
 			this.#runtimeSelectedToolNames = previousRuntimeSelectedToolNames;
 			throw error;
@@ -3201,12 +3196,7 @@ export class SessionTools {
 			const active = this.getEnabledToolNames();
 			if (!enabled) {
 				if (active.includes(name)) {
-					await this.#applyActiveToolsByName(
-						active.filter(tool => tool !== name),
-						undefined,
-						undefined,
-						userInitiated,
-					);
+					await this.#applyActiveToolsByName(active.filter(tool => tool !== name));
 				}
 				return true;
 			}
@@ -3218,7 +3208,7 @@ export class SessionTools {
 				this.#builtInToolNames.add(wrapped.name);
 			}
 			if (!active.includes(name)) {
-				await this.#applyActiveToolsByName([...active, name], undefined, undefined, userInitiated);
+				await this.#applyActiveToolsByName([...active, name], undefined, undefined, userInitiated ? [name] : []);
 			}
 			return true;
 		});
@@ -3263,7 +3253,12 @@ export class SessionTools {
 			}
 			const hasDelta = toolCommandChanged || delta.added.length > 0 || delta.removed.length > 0;
 			if (!refreshPrompt && !hasDelta) return;
-			await this.#applyActiveToolsByName([...enabled], undefined, undefined, userInitiated);
+			await this.#applyActiveToolsByName(
+				[...enabled],
+				undefined,
+				undefined,
+				userInitiated ? delta.added.map(tool => tool.name) : [],
+			);
 		});
 	}
 
@@ -3529,14 +3524,18 @@ export class SessionTools {
 	 * so an older asynchronous prompt rebuild cannot commit after a newer catalog
 	 * snapshot. During vibe mode, new tools wait for vibe exit.
 	 */
-	refreshMCPTools(mcpTools: CustomTool[], { userInitiated = false }: { userInitiated?: boolean } = {}): Promise<void> {
+	refreshMCPTools(
+		mcpTools: CustomTool[],
+		{ userServers = [] }: { userServers?: readonly string[] } = {},
+	): Promise<void> {
 		const snapshot = [...mcpTools];
+		for (const server of userServers) this.#userMcpServers.add(server);
 		return this.runToolRegistryMutation(() =>
-			this.#host.isDisposed() ? Promise.resolve() : this.#applyMCPToolRefresh(snapshot, userInitiated),
+			this.#host.isDisposed() ? Promise.resolve() : this.#applyMCPToolRefresh(snapshot),
 		);
 	}
 
-	async #applyMCPToolRefresh(mcpTools: CustomTool[], userInitiated: boolean): Promise<void> {
+	async #applyMCPToolRefresh(mcpTools: CustomTool[]): Promise<void> {
 		const previousMcpTools = new Map<string, AgentTool>();
 		for (const [name, tool] of this.#toolRegistry) {
 			if (isMCPToolName(name)) previousMcpTools.set(name, tool);
@@ -3585,7 +3584,15 @@ export class SessionTools {
 			}
 		}
 		try {
-			await this.#applyActiveToolsByName(nextActive, undefined, undefined, userInitiated);
+			const userTools: string[] = [];
+			const arrived = new Set<string>();
+			for (const { name, mcpServerName } of mcpTools) {
+				if (mcpServerName === undefined || !this.#userMcpServers.has(mcpServerName)) continue;
+				userTools.push(name);
+				arrived.add(mcpServerName);
+			}
+			await this.#applyActiveToolsByName(nextActive, undefined, undefined, userTools);
+			for (const server of arrived) this.#userMcpServers.delete(server);
 			if (this.#host.isDisposed()) {
 				restorePreviousMcpTools();
 			} else {
