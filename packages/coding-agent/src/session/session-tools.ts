@@ -3258,7 +3258,7 @@ export class SessionTools {
 	/**
 	 * Whether carrying `toolNames` leaves the cached prefix intact. OpenAI appends a new tool's definition
 	 * after it. Anthropic needs every definition in the top-level `tools`, and declaring one the head never
-	 * did loses the cached messages (measured: 10 of 10 requests in session logs, 150K-580K tokens each);
+	 * did loses the cached messages (measured: 9 of 9 requests in session logs, 154K-584K tokens each);
 	 * withdrawing a declared tool, or bringing one back, does not.
 	 */
 	#carryKeepsPrefix(model: Model, toolNames: readonly string[]): boolean {
