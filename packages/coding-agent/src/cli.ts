@@ -56,6 +56,7 @@ import {
 	SESSION_LEASE_WORKER_ARG,
 	SUBAGENT_WORKER_ARG,
 	TRANSCRIPT_INDEX_WORKER_ARG,
+	WAL_CHECKPOINT_WORKER_ARG,
 } from "./cli/worker-selectors";
 import type * as JsProcessEntry from "./eval/js/process-entry";
 import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
@@ -178,6 +179,7 @@ async function runSmokeTest(): Promise<void> {
 	const { smokeTestMnemopiStoreWorker } = await import("./mnemopi/bank");
 	const { smokeTestStatsActivityWorker } = await import("./stats/activity-client");
 	const { smokeTestJudgmentCacheWorker } = await import("./judgment/cache-worker-client");
+	const { smokeTestWalCheckpointWorker } = await import("./session/wal-checkpointer");
 	const { smokeTestTranscriptIndexWorker } = await import("./session/transcript-index-client");
 	const { smokeTestJsEvalWorker } = await import("./eval/js/context-manager");
 	// Other smoke dependencies stay lazy so normal CLI startup does not load their worker clients.
@@ -192,6 +194,7 @@ async function runSmokeTest(): Promise<void> {
 		await smokeTestStatsActivityWorker();
 		await smokeTestJudgmentCacheWorker();
 		await smokeTestTranscriptIndexWorker();
+		await smokeTestWalCheckpointWorker();
 
 		const statsServer = await startServer(0);
 		try {
@@ -349,6 +352,12 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		const parentPort = getWorkerParentPort();
 		if (parentPort) installWorkerInbox(parentPort);
 		require("./session/lease-worker");
+		return true;
+	}
+	if (arg === WAL_CHECKPOINT_WORKER_ARG) {
+		const parentPort = getWorkerParentPort();
+		if (parentPort) installWorkerInbox(parentPort);
+		await import("./session/wal-checkpoint-worker");
 		return true;
 	}
 	if (arg === TRANSCRIPT_INDEX_WORKER_ARG) {

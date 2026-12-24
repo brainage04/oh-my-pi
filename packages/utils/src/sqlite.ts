@@ -188,6 +188,25 @@ function revealHiddenCorruption(db: Database | undefined, error: unknown): unkno
 	return Object.assign(new Error(`${detail}; initialization failed: ${original}`, { cause: error }), { code, errno });
 }
 
+let walCheckpointer: ((dbPath: string) => void) | undefined;
+
+/**
+ * Hands the WAL checkpoints of stores opened from now on to `watch`, called with each store's path. A checkpoint
+ * syncs the disk, and the commit that crosses SQLite's page limit runs it on the committing thread. A host
+ * that draws the UI there would freeze for as long as a busy disk takes.
+ */
+export function setWalCheckpointer(watch: ((dbPath: string) => void) | undefined): void {
+	walCheckpointer = watch;
+}
+
+function configureConnection(db: Database, dbPath: string): void {
+	// WAL recovery can bypass the busy handler; both it and retries are needed (#2421).
+	db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
+	if (!walCheckpointer) return;
+	db.run("PRAGMA wal_autocheckpoint = 0");
+	walCheckpointer(dbPath);
+}
+
 async function openWithBusyRetries<T>(
 	dbPath: string,
 	initialize: (db: Database) => T | Promise<T>,
@@ -199,8 +218,7 @@ async function openWithBusyRetries<T>(
 		try {
 			ensureSqliteLockShim();
 			db = new Database(dbPath);
-			// WAL recovery can bypass the busy handler; both it and retries are needed (#2421).
-			db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
+			configureConnection(db, dbPath);
 			return await initialize(db);
 		} catch (caught) {
 			const error = options.recoverCorruption ? revealHiddenCorruption(db, caught) : caught;
@@ -223,7 +241,7 @@ function openOnce<T>(dbPath: string, initialize: (db: Database) => T, options: S
 	try {
 		ensureSqliteLockShim();
 		db = new Database(dbPath);
-		db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
+		configureConnection(db, dbPath);
 		return initialize(db);
 	} catch (caught) {
 		const error = options.recoverCorruption ? revealHiddenCorruption(db, caught) : caught;

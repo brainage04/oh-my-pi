@@ -142,6 +142,7 @@ import {
 	SessionIdError,
 	type SessionInfo,
 } from "./session/session-listing";
+import { startWalCheckpointer } from "./session/wal-checkpointer";
 import { ForkSourceNotFoundError, SessionManager, SessionMoveRefusedError } from "./session/session-manager";
 import { sessionDirForCwd } from "./session/session-paths";
 import { forkIfMovedAway } from "./session/session-transfer";
@@ -1909,6 +1910,7 @@ export async function runRootCommand(
 			exitWithoutTerminal();
 		}
 		setInteractiveHost(isInteractive);
+		if (isInteractive) startWalCheckpointer();
 		if (!isInteractive) stopPendingStartupComposer();
 		let settingsInstance: Settings;
 		let authStorage: AuthStorage;
