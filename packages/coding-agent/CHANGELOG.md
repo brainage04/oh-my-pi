@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the `aside.holdLatest` setting: mid-turn asides and Tern `/btw` notes no longer stick to the bottom of the transcript.
+
 ### Changed
 
+- Each mid-turn aside now has its own card that stays where you sent its message. Starting another aside folds the previous one in place.
 - `/reload` and `/reload keep` re-import extension modules and report load failures without restarting the session. Extensions receive `session_shutdown` with `reason: "reload"` before the replacement starts. ([#15774](https://github.com/can1357/oh-my-pi/pull/15774) by [@mvid](https://github.com/mvid))
 - `/reload` and `/reload keep` also pick up edited, added and removed standalone custom tools and extension shortcuts; an extension or tool that fails to load keeps running its previous version
 - `/extended-context` now applies to the current session only and no longer changes other running omp instances; set the saved default with Extended Context in `/settings`
