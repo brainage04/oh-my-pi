@@ -1234,6 +1234,45 @@ describe("BtwController while working", () => {
 		expect(history[2]).toMatchObject({ toolCallId: "c1", content: [{ text: "banner = blue" }] });
 	});
 
+	it.each(["fails", "is stopped"])(
+		"keeps the run's earlier asides in context for every later one after one %s",
+		async how => {
+			const answered = (text: string): TurnResult => ({ ...reply(text), messages: [assistantMessage(text)] });
+			const broken = Promise.withResolvers<TurnResult>();
+			const turn = vi
+				.fn((_args: SpanTurnArgs) => Promise.resolve(answered("Later answer.")))
+				.mockImplementationOnce(() => Promise.resolve(answered("First answer.")))
+				.mockImplementationOnce(() => broken.promise);
+			const session = fakeSession(turn as unknown as Turn, { prompt: mainPrompt(), isStreaming: true });
+			const controller = track(new BtwController(makeCtx(session)));
+			const settle = async () => {
+				await controller.flush();
+				await drain();
+			};
+
+			expect(await controller.askWhileWorking(said("first question"))).toBe(true);
+			await settle();
+			expect(await controller.askWhileWorking(said("broken question"))).toBe(true);
+			await until(() => turn.mock.calls.length === 2);
+			if (how === "is stopped") controller.handleCancel();
+			broken.reject(new Error("overloaded"));
+			await settle();
+			for (const text of ["third question", "fourth question"]) {
+				expect(await controller.askWhileWorking(said(text))).toBe(true);
+				await settle();
+			}
+
+			expect(turn).toHaveBeenCalledTimes(4);
+			const seen = turn.mock.calls.map(([args]) => JSON.stringify(args.history));
+			for (const context of [seen[2]!, seen[3]!]) {
+				expect(context.split("first question")).toHaveLength(2);
+				expect(context).toContain("First answer.");
+				expect(context).toContain("broken question");
+			}
+			expect(seen[3]!.split("third question")).toHaveLength(2);
+		},
+	);
+
 	it("when main finishes first, cancels an undecided turn and replays it, then the queued messages, to main in order", async () => {
 		const turn = vi.fn((_args: SpanTurnArgs) => Promise.withResolvers<TurnResult>().promise);
 		const prompt = mainPrompt();

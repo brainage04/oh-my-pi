@@ -24,6 +24,7 @@ import {
 } from "../../session/btw-history";
 import {
 	beginBtwTurn,
+	btwHistoryMessages,
 	btwPromptMessage,
 	type BtwTurnStart,
 	patchLatestBtwTurn,
@@ -1942,16 +1943,19 @@ export class BtwController {
 	async #answer(request: BtwRequest): Promise<void> {
 		try {
 			const startedAt = getBtwLatestTurn(request.record).createdAt;
-			const priorReplay = this.#replays.get(request.record.id);
+			const flags = { inject: request.injectEnabled, working: request.span !== undefined };
+			const { model } = request.session;
+			// All live side topics (aside and /btw) carry their earlier turns whole, lookups included. After a failed
+			// or stopped turn, or a restart, their saved text stands in, here and in what later turns replay.
+			const replay =
+				this.#replays.get(request.record.id) ??
+				(model ? btwHistoryMessages(model, request.history ?? [], flags) : []);
 			const { replyText, assistantMessage, messages } = await runBtwTurn(request.session, {
 				question: request.question,
 				images: request.images,
-				history: request.history,
-				// All live side topics (aside and /btw) carry their earlier turns whole, lookups included.
-				...(priorReplay?.length ? { replay: [...priorReplay] } : {}),
+				replay,
 				// The same eligibility as the block and the key: no instruction where a block could never be sent.
-				inject: request.injectEnabled,
-				working: request.span !== undefined,
+				...flags,
 				conversationKey: request.conversationKey,
 				onTextDelta: delta => {
 					const latest = getBtwLatestTurn(request.record);
@@ -1974,17 +1978,11 @@ export class BtwController {
 			});
 			if (!isRunning(request.record)) return;
 			if (messages?.length) {
-				const replay = this.#replays.get(request.record.id) ?? [];
-				replay.push(
-					btwPromptMessage(
-						request.question,
-						request.images,
-						{ inject: request.injectEnabled, working: request.span !== undefined },
-						startedAt,
-					),
+				this.#replays.set(request.record.id, [
+					...replay,
+					btwPromptMessage(request.question, request.images, flags, startedAt),
 					...messages,
-				);
-				this.#replays.set(request.record.id, replay);
+				]);
 			}
 			const key = getBtwTurnKey(request.record);
 			const resolved =
