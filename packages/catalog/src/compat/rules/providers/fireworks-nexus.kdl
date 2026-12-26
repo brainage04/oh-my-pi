@@ -37,12 +37,16 @@ provider "fireworks-nexus" priority=-1 {
 	thinking-effort-map {
 		minimal "none"
 	}
+	supports-prompt-cache-key #true
+	replay-reasoning-content #true
 	drop-thinking-when-reasoning-effort #true
 	thinking-mode "effort"
 	class "qwen" {
 		thinking-format "openai"
 	}
 	class "kimi" {
+		requires-assistant-content-for-tool-calls #false
+		requires-reasoning-content-for-tool-calls #false
 		family "k2.5" {
 			max-tokens-fallback 32768
 			max-tokens-ceiling 32768

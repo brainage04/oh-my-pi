@@ -18,6 +18,12 @@ provider "fireworks" priority=-1 {
 		// Replaces the Fast serving-path suffix mechanism dispatch.
 		wire-model-id-mode "firepass"
 	}
+	// Fireworks routes requests with the same `prompt_cache_key` to the same backend
+	// for KV cache affinity (https://docs.fireworks.ai/api-reference/post-chatcompletions).
+	supports-prompt-cache-key #true
+	// Fireworks templates consume prior `reasoning_content` for interleaved and preserved
+	// thinking across MiniMax, Qwen, GLM, Kimi, and DeepSeek (https://docs.fireworks.ai/guides/reasoning).
+	replay-reasoning-content #true
 	// Replaces the Fireworks reasoning-effort thinking-drop baseline.
 	drop-thinking-when-reasoning-effort #true
 	thinking-mode "effort"
@@ -33,6 +39,12 @@ provider "fireworks" priority=-1 {
 	// cap is also the fallback. K2.7-Code serves its full 65,536 (verified with
 	// a 58,971-token completion), which seeds rows that report none.
 	class "kimi" {
+		// Fireworks' Kimi templates accept empty content and omitted `reasoning_content`
+		// on tool-call turns; injecting synthetic `.` placeholders renders them verbatim
+		// inside `<|open|>think` / `<|open|>response`, teaching Kimi K3 to echo `.` and
+		// drop reasoning. Genuine thinking still replays via `replay-reasoning-content`.
+		requires-assistant-content-for-tool-calls #false
+		requires-reasoning-content-for-tool-calls #false
 		family "k2" {
 			max-tokens-fallback 32768
 			max-tokens-ceiling 32768

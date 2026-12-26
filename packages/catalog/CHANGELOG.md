@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Fireworks, Fireworks Nexus, and Fire Pass now send `prompt_cache_key` for KV-cache session affinity, replay `reasoning_content` across multi-turn tool calls for MiniMax, Qwen, GLM, and router models, stop injecting synthetic `.` content/reasoning placeholders on Fireworks Kimi tool turns (which caused Kimi K3.1 to echo `.` and drop reasoning), and keep Kimi K3.1/K3.2 revisions on `-ultrafast`/`-fast`/`-flex`/`-us` serving lanes.
 - Custom chat models such as `deepseek` no longer lose native tool calls or inherit metadata from a bundled search engine with the same ID ([#24388](https://github.com/can1357/oh-my-pi/issues/24388)).
 - Added Devin plan-status ACU usage fields to the bundled Devin protocol schema ([#22677](https://github.com/can1357/oh-my-pi/pull/22677) by [@DusKing1](https://github.com/DusKing1)).
 

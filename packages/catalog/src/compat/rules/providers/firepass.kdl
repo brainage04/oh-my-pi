@@ -27,6 +27,9 @@ provider "firepass" {
 	thinking-effort-map {
 		minimal "none"
 	}
+	// Same Fireworks inference gateway as `providers/fireworks.kdl`.
+	supports-prompt-cache-key #true
+	replay-reasoning-content #true
 	// Replaces the Fire Pass wire-model-id dispatch baseline.
 	wire-model-id-mode "firepass"
 	class "glm" priority=1 {
@@ -38,8 +41,10 @@ provider "firepass" {
 		thinking-mode "effort"
 		thinking-efforts "low" "high" "max"
 	}
-	// The Fire Pass router shares Fireworks' 32,768 Kimi K2 output cap (#1849).
+	// The Fire Pass router shares Fireworks' Kimi gateway behavior and 32,768 K2 output cap (#1849).
 	class "kimi" {
+		requires-assistant-content-for-tool-calls #false
+		requires-reasoning-content-for-tool-calls #false
 		family "k2" {
 			max-tokens-ceiling 32768
 		}
