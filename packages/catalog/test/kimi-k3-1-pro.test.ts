@@ -66,6 +66,7 @@ it("replays reasoning between K3.1 Pro hosts but never from K3 into K3.1 Pro", (
 	// Serving lanes share the weights; fine-tunes named after one do not.
 	for (const [provider, model, replay] of [
 		["fireworks-nexus", "kimi-k3.1-pro-ultrafast", true],
+		["fireworks-nexus", "kimi-k3p1-pro", true],
 		["wafer-serverless", "Kimi-K3.1-Pro-US", true],
 		["opencode-zen", "kimi-k3.1-pro-fast", true],
 		["custom", "kimi-k3.1-pro-abliterated", false],
