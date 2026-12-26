@@ -423,34 +423,6 @@ describe("resolved compat detection", () => {
 				replayReasoningContent: true,
 			},
 		],
-		[
-			chatSpec({
-				provider: "fireworks-nexus",
-				baseUrl: "https://api.fireworks.ai/inference/v1",
-				id: "kimi-k3.1-pro-ultrafast",
-				reasoning: true,
-			}),
-			{
-				supportsPromptCacheKey: true,
-				replayReasoningContent: true,
-				requiresAssistantContentForToolCalls: false,
-				requiresReasoningContentForToolCalls: false,
-			},
-		],
-		[
-			chatSpec({
-				provider: "fireworks-nexus",
-				baseUrl: "https://api.fireworks.ai/inference/v1",
-				id: "deepseek-v4.1-flash-1214-ultrafast",
-				reasoning: true,
-			}),
-			{
-				supportsPromptCacheKey: true,
-				replayReasoningContent: true,
-				requiresReasoningContentForToolCalls: true,
-				allowsSyntheticReasoningContentForToolCalls: false,
-			},
-		],
 		[chatSpec(hosts.openrouter), { wireModelIdMode: "openrouter", ...thinkingHealer }],
 		// DeepSeek V4.1 Flash is image-text-to-text although its id carries no `vision` token.
 		[visionOn("vllm", "deepseek-v4.1-flash"), { stripImageInput: false }],

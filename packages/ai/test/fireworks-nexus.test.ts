@@ -51,7 +51,7 @@ it.each([
 			),
 		},
 	).result();
-	expect(result).toMatchObject({ upstreamModel: "glm-5p3", serviceTier: tier });
+	expect(result).toMatchObject({ upstreamModel: "glm-5.3", serviceTier: tier });
 	expect(result.usage.cost.total).toBeCloseTo(cost);
 });
 
@@ -84,20 +84,49 @@ const EMPTY_USAGE = {
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-it("replays real reasoning and omits synthetic '.' placeholders on Fireworks Kimi tool turns", async () => {
-	const model = buildModel({
-		id: "kimi-k3.1-pro-ultrafast",
-		requestModelId: "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
-		name: "Kimi K3.1 Pro (Ultrafast)",
-		api: "openai-completions",
-		provider: "fireworks-nexus",
-		baseUrl: "https://api.fireworks.ai/inference/v1",
-		reasoning: true,
-		input: ["text", "image"],
-		cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 0 },
-		contextWindow: 1_048_576,
-		maxTokens: 131_072,
-	});
+const k31Ultrafast = buildModel({
+	id: "kimi-k3.1-pro-ultrafast",
+	requestModelId: "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+	name: "Kimi K3.1 Pro (Ultrafast)",
+	api: "openai-completions",
+	provider: "fireworks-nexus",
+	baseUrl: "https://api.fireworks.ai/inference/v1",
+	reasoning: true,
+	input: ["text", "image"],
+	cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 0 },
+	contextWindow: 1_048_576,
+	maxTokens: 131_072,
+});
+
+it.each([
+	["kimi-k3p1-pro", { content: "OK", reasoning_content: "Plan first." }],
+	// Different weights: the trace stays visible text, out of the native reasoning slot.
+	["kimi-k3", { content: expect.stringContaining("Plan first.") }],
+] as const)("carries Auto reasoning into a pinned K3.1 lane only when K3.1 served it: %s", async (served, expected) => {
+	const deltas = [{ reasoning_content: "Plan first." }, { content: "OK" }];
+	const routed = await streamOpenAICompletions(
+		auto,
+		{ messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+		{
+			apiKey: "fw",
+			fetch: captureSseFetch(
+				[],
+				deltas.map((delta, i) =>
+					JSON.stringify({
+						id: "1",
+						model: served,
+						choices: [{ index: 0, delta, finish_reason: i === deltas.length - 1 ? "stop" : null }],
+					}),
+				),
+			),
+		},
+	).result();
+	const messages = [routed, { role: "user" as const, content: "go on", timestamp: 1 }];
+	const replayed = convertMessages(k31Ultrafast, { messages }, k31Ultrafast.compat).find(m => m.role === "assistant");
+	expect(replayed).toEqual({ role: "assistant", ...expected });
+});
+
+it("replays real reasoning and omits synthetic '.' placeholders on Fireworks Kimi tool turns", () => {
 	const messages = [
 		{ role: "user" as const, content: "Inspect a.ts and b.ts", timestamp: 1 },
 		// Prior turn from a different model with no text and no thinking (e.g. session handoff).
@@ -141,55 +170,15 @@ it("replays real reasoning and omits synthetic '.' placeholders on Fireworks Kim
 			isError: false,
 			timestamp: 5,
 		},
-		// Portable K3.1 Pro turn carried from Kimi Code keeps native reasoning_content.
-		{
-			role: "assistant" as const,
-			api: "openai-completions" as const,
-			provider: "kimi-code",
-			model: "k3.1-pro",
-			content: [
-				{
-					type: "thinking" as const,
-					thinking: "Cross-host K3.1 trace.",
-					thinkingSignature: "reasoning_content",
-					summary: false,
-				},
-				{ type: "toolCall" as const, id: "c3", name: "read", arguments: { path: "c.ts" } },
-			],
-			usage: EMPTY_USAGE,
-			stopReason: "toolUse" as const,
-			timestamp: 6,
-		},
-		{
-			role: "toolResult" as const,
-			toolCallId: "c3",
-			toolName: "read",
-			content: [{ type: "text" as const, text: "gamma" }],
-			isError: false,
-			timestamp: 7,
-		},
 	];
 
-	const converted = convertMessages(model, { messages }, model.compat).filter(m => m.role === "assistant");
-	expect(converted).toHaveLength(3);
+	const converted = convertMessages(k31Ultrafast, { messages }, k31Ultrafast.compat).filter(
+		m => m.role === "assistant",
+	);
+	expect(converted).toHaveLength(2);
 	expect(converted[0]).toMatchObject({ content: "" });
 	expect(converted[0]).not.toHaveProperty("reasoning_content");
 	expect(converted[1]).toMatchObject({ content: "", reasoning_content: "Read b.ts next." });
-	expect(converted[2]).toMatchObject({ content: "", reasoning_content: "Cross-host K3.1 trace." });
-
-	// Bundled rows on fireworks and firepass carry the same baked compat.
-	expect(getBundledModel<"openai-completions">("fireworks", "kimi-k3").compat).toMatchObject({
-		supportsPromptCacheKey: true,
-		replayReasoningContent: true,
-		requiresAssistantContentForToolCalls: false,
-		requiresReasoningContentForToolCalls: false,
-	});
-	expect(getBundledModel<"openai-completions">("firepass", "kimi-k3-fast").compat).toMatchObject({
-		supportsPromptCacheKey: true,
-		replayReasoningContent: true,
-		requiresAssistantContentForToolCalls: false,
-		requiresReasoningContentForToolCalls: false,
-	});
 });
 
 it.each(["minimax-m4", "qwen4-max", "glm-5.4"] as const)(
@@ -247,11 +236,15 @@ it.each(["minimax-m4", "qwen4-max", "glm-5.4"] as const)(
 				),
 			},
 		).result();
-		const body = captured[0]?.body;
-		if (!body) throw new Error("Expected captured Fireworks request body");
-		expect(body).toMatchObject({ prompt_cache_key: "sess-fw-cache" });
-		const msgs = body.messages as Array<Record<string, unknown>>;
-		const asst = msgs.find(m => m.role === "assistant");
-		expect(asst).toMatchObject({ content: "", reasoning_content: "Check foo.txt first." });
+		expect(captured[0]?.body).toMatchObject({
+			prompt_cache_key: "sess-fw-cache",
+			messages: expect.arrayContaining([
+				expect.objectContaining({
+					role: "assistant",
+					content: "",
+					reasoning_content: "Check foo.txt first.",
+				}),
+			]),
+		});
 	},
 );

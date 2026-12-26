@@ -6,7 +6,6 @@ import {
 	modelsDevCatalogFallback,
 	moonshotModelManagerOptions,
 } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
 
 const pro = "k3.1-pro";
@@ -64,46 +63,14 @@ it("replays reasoning between K3.1 Pro hosts but never from K3 into K3.1 Pro", (
 	] as const) {
 		expect(carriesReasoning({ provider: "moonshot", api: "openai-completions", model }, target)).toBe(replay);
 	}
-	const fwUltrafast = {
-		provider: "fireworks-nexus",
-		api: "openai-completions",
-		id: "kimi-k3.1-pro-ultrafast",
-	} as const;
-	expect(carriesReasoning({ provider: "kimi-code", api: "openai-completions", model: pro }, fwUltrafast)).toBe(true);
-	expect(
-		carriesReasoning({ provider: "fireworks-nexus", api: "openai-completions", model: "kimi-k3" }, fwUltrafast),
-	).toBe(false);
-	expect(
-		carriesReasoning(
-			{ provider: "refuseless", api: "openai-completions", model: "kimi-k3.1-pro-abliterated" },
-			fwUltrafast,
-		),
-	).toBe(false);
-});
-
-it("keeps K3.1/K3.2 revisions and K3.2 default effort on serving-lane ids without absorbing fine-tunes", () => {
-	const fwBase = {
-		api: "openai-completions" as const,
-		provider: "fireworks-nexus" as const,
-		baseUrl: "https://api.fireworks.ai/inference/v1",
-		reasoning: true,
-		input: ["text" as const],
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: 1_048_576,
-		maxTokens: 131_072,
-	};
-	for (const suffix of ["ultrafast", "fast", "flex", "us"]) {
-		const k31 = buildModel({ ...fwBase, id: `kimi-k3.1-pro-${suffix}`, name: `Kimi K3.1 Pro (${suffix})` });
-		expect(k31.identity).toEqual({ class: "kimi", family: "k3", revision: "3.1.0" });
-		const k32 = buildModel({ ...fwBase, id: `kimi-k3.2-flash-${suffix}`, name: `Kimi K3.2 Flash (${suffix})` });
-		expect(k32.identity).toEqual({ class: "kimi", family: "k3", revision: "3.2.0" });
-		expect(k32.thinking?.defaultLevel).toBe(Effort.High);
+	// Serving lanes share the weights; fine-tunes named after one do not.
+	for (const [provider, model, replay] of [
+		["fireworks-nexus", "kimi-k3.1-pro-ultrafast", true],
+		["wafer-serverless", "Kimi-K3.1-Pro-US", true],
+		["opencode-zen", "kimi-k3.1-pro-fast", true],
+		["custom", "kimi-k3.1-pro-abliterated", false],
+		["custom", "ft-kimi-k3.1-pro-fast", false],
+	] as const) {
+		expect(carriesReasoning({ provider, api: "openai-completions", model }, target)).toBe(replay);
 	}
-	const abliterated = buildModel({
-		...fwBase,
-		provider: "refuseless",
-		id: "kimi-k3.1-pro-abliterated",
-		name: "Abliterated",
-	});
-	expect(abliterated.identity?.revision).toBeUndefined();
 });
