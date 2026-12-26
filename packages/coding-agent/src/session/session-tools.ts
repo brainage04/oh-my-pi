@@ -2369,7 +2369,7 @@ export class SessionTools {
 	}
 
 	/** The current model's committed head, as persisted. */
-	get committedHead(): PersistedHead | undefined {
+	get committedHead() {
 		const head = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
 		return head && this.#foldOf(head);
 	}
