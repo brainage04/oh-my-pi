@@ -45,8 +45,6 @@ provider "fireworks-nexus" priority=-1 {
 		thinking-format "openai"
 	}
 	class "kimi" {
-		requires-assistant-content-for-tool-calls #false
-		requires-reasoning-content-for-tool-calls #false
 		family "k2.5" {
 			max-tokens-fallback 32768
 			max-tokens-ceiling 32768
