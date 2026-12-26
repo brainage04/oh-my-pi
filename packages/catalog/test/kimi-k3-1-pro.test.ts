@@ -73,10 +73,47 @@ it("replays reasoning between K3.1 Pro hosts but never from K3 into K3.1 Pro", (
 	expect(
 		carriesReasoning({ provider: "fireworks-nexus", api: "openai-completions", model: "kimi-k3" }, fwUltrafast),
 	).toBe(false);
+	// Fireworks wire spellings (including Nexus Auto upstream responses) carry into pinned lanes.
+	for (const wireId of [
+		"kimi-k3p1-pro",
+		"accounts/fireworks/models/kimi-k3p1-pro",
+		"accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+	]) {
+		expect(
+			carriesReasoning({ provider: "fireworks-nexus", api: "openai-completions", model: wireId }, fwUltrafast),
+		).toBe(true);
+	}
+	const fwK32Ultrafast = {
+		provider: "fireworks-nexus",
+		api: "openai-completions",
+		id: "kimi-k3.2-flash-ultrafast",
+	} as const;
 	expect(
 		carriesReasoning(
-			{ provider: "refuseless", api: "openai-completions", model: "kimi-k3.1-pro-abliterated" },
-			fwUltrafast,
+			{ provider: "fireworks-nexus", api: "openai-completions", model: "kimi-k3p2-flash" },
+			fwK32Ultrafast,
+		),
+	).toBe(true);
+	expect(
+		carriesReasoning(
+			{ provider: "fireworks-nexus", api: "openai-completions", model: "kimi-k3p1-pro" },
+			fwK32Ultrafast,
+		),
+	).toBe(false);
+	for (const unrelated of [
+		"kimi-k3.1-pro-abliterated",
+		"custom/ft-kimi-k3.1-pro-fast",
+		"unrelated-k3.1-pro-fast",
+		"unrelated-kimi-k3p1-pro",
+	]) {
+		expect(carriesReasoning({ provider: "custom", api: "openai-completions", model: unrelated }, fwUltrafast)).toBe(
+			false,
+		);
+	}
+	expect(
+		carriesReasoning(
+			{ provider: "custom", api: "openai-completions", model: "custom/ft-kimi-k3.2-flash-ultrafast" },
+			fwK32Ultrafast,
 		),
 	).toBe(false);
 });
@@ -99,11 +136,13 @@ it("keeps K3.1/K3.2 revisions and K3.2 default effort on serving-lane ids withou
 		expect(k32.identity).toEqual({ class: "kimi", family: "k3", revision: "3.2.0" });
 		expect(k32.thinking?.defaultLevel).toBe(Effort.High);
 	}
-	const abliterated = buildModel({
-		...fwBase,
-		provider: "refuseless",
-		id: "kimi-k3.1-pro-abliterated",
-		name: "Abliterated",
-	});
-	expect(abliterated.identity?.revision).toBeUndefined();
+	for (const id of [
+		"kimi-k3.1-pro-abliterated",
+		"custom/ft-kimi-k3.1-pro-fast",
+		"unrelated-k3.1-pro-fast",
+		"custom/ft-kimi-k3.2-flash-ultrafast",
+	]) {
+		const fineTune = buildModel({ ...fwBase, provider: "custom", id, name: id });
+		expect(fineTune.identity?.revision).toBeUndefined();
+	}
 });

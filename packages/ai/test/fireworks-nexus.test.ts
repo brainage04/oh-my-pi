@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { isRecord } from "@oh-my-pi/pi-utils";
 import { convertMessages, streamOpenAICompletions } from "../src/providers/openai-completions";
 import { defaultUsageProvider } from "../src/usage/registry";
 import { type CapturedRequest, captureFetch as captureSseFetch } from "./helpers/sse-capture";
@@ -168,14 +169,43 @@ it("replays real reasoning and omits synthetic '.' placeholders on Fireworks Kim
 			isError: false,
 			timestamp: 7,
 		},
+		// Nexus Auto turn reporting Fireworks' wire spelling (`kimi-k3p1-pro`) carries into the pinned lane.
+		{
+			role: "assistant" as const,
+			api: "openai-completions" as const,
+			provider: "fireworks-nexus",
+			model: "auto",
+			upstreamModel: "kimi-k3p1-pro",
+			content: [
+				{
+					type: "thinking" as const,
+					thinking: "Auto-routed K3.1 trace.",
+					thinkingSignature: "reasoning_content",
+					summary: false,
+				},
+				{ type: "toolCall" as const, id: "c4", name: "read", arguments: { path: "d.ts" } },
+			],
+			usage: EMPTY_USAGE,
+			stopReason: "toolUse" as const,
+			timestamp: 8,
+		},
+		{
+			role: "toolResult" as const,
+			toolCallId: "c4",
+			toolName: "read",
+			content: [{ type: "text" as const, text: "delta" }],
+			isError: false,
+			timestamp: 9,
+		},
 	];
 
 	const converted = convertMessages(model, { messages }, model.compat).filter(m => m.role === "assistant");
-	expect(converted).toHaveLength(3);
+	expect(converted).toHaveLength(4);
 	expect(converted[0]).toMatchObject({ content: "" });
 	expect(converted[0]).not.toHaveProperty("reasoning_content");
 	expect(converted[1]).toMatchObject({ content: "", reasoning_content: "Read b.ts next." });
 	expect(converted[2]).toMatchObject({ content: "", reasoning_content: "Cross-host K3.1 trace." });
+	expect(converted[3]).toMatchObject({ content: "", reasoning_content: "Auto-routed K3.1 trace." });
 
 	// Bundled rows on fireworks and firepass carry the same baked compat.
 	expect(getBundledModel<"openai-completions">("fireworks", "kimi-k3").compat).toMatchObject({
@@ -250,8 +280,8 @@ it.each(["minimax-m4", "qwen4-max", "glm-5.4"] as const)(
 		const body = captured[0]?.body;
 		if (!body) throw new Error("Expected captured Fireworks request body");
 		expect(body).toMatchObject({ prompt_cache_key: "sess-fw-cache" });
-		const msgs = body.messages as Array<Record<string, unknown>>;
-		const asst = msgs.find(m => m.role === "assistant");
+		if (!Array.isArray(body.messages)) throw new Error("Expected Fireworks request messages array");
+		const asst = body.messages.find(m => isRecord(m) && m.role === "assistant");
 		expect(asst).toMatchObject({ content: "", reasoning_content: "Check foo.txt first." });
 	},
 );
