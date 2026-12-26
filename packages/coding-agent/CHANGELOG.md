@@ -7,11 +7,11 @@
 - `/reload` and `/reload keep` re-import extension modules and report load failures without restarting the session. Extensions receive `session_shutdown` with `reason: "reload"` before the replacement starts. ([#15774](https://github.com/can1357/oh-my-pi/pull/15774) by [@mvid](https://github.com/mvid))
 - `/reload` and `/reload keep` also pick up edited, added and removed standalone custom tools and extension shortcuts; an extension or tool that fails to load keeps running its previous version
 - `/reload` during a reply waits until the agent yields instead of interrupting running extension tools
-- On Claude models that accept tool changes mid-conversation, tools changed by a reload, setting or MCP server reach the model at once without a prompt cache break, also with `/reload keep`; on GPT-5.4 and later (OpenAI API, Stencil Cloud, OpenCode Go) this works for tools added mid-conversation
+- Claude models that support tool changes can withdraw and restore previously declared tools without breaking the prompt cache, even during `/reload keep`. GPT-5.4 and later (OpenAI API, Stencil Cloud, OpenCode Go) can also add new tools this way.
 
 ### Fixed
 
-- External settings edits and background tool changes no longer replace a warm prompt, including on Codex. Tools you switch on in the session still apply immediately.
+- External settings edits and new background tools no longer replace a warm prompt on Claude or Codex. Tools you switch on in the session still apply immediately ([#24547](https://github.com/can1357/oh-my-pi/pull/24547) by [@brainage04](https://github.com/brainage04))
 - Reloading a symlinked extension follows the link to its new target, as after a NixOS or home-manager switch
 - When a multi-line edit does not match, the suggested retry now corrects every line instead of replacing them all with one, which could duplicate code ([#24199](https://github.com/can1357/oh-my-pi/pull/24199) by [@eggpeat](https://github.com/eggpeat))
 - Cursor's StrReplace edits no longer write Spotlight's continuation markers into the file ([#24232](https://github.com/can1357/oh-my-pi/pull/24232) by [@eggpeat](https://github.com/eggpeat))

@@ -221,7 +221,7 @@ import { type BashResult, drainAbortedShells, releaseShellSessions } from "../ex
 import type { TtsrManager } from "../export/ttsr";
 import type { LoadedCustomCommand } from "../extensibility/custom-commands";
 import type { CustomTool } from "../extensibility/custom-tools/types";
-import type { MCPLoadResult, MCPManagerApi } from "../mcp";
+import type { MCPLoadResult, MCPManagerApi, MCPToolRefreshOptions } from "../mcp";
 import type {
 	ExtensionCommandContext,
 	ExtensionRunner,
@@ -708,7 +708,6 @@ import {
 	type HeadFold,
 	type PersistedHead,
 	type PersistedHeadData,
-	securityKey,
 	persistedHeadOf,
 	SessionTools,
 	type SessionToolsHost,
@@ -8237,7 +8236,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			systemPrompt: [...fold.systemPrompt],
 			wire: fold.wire,
 			parameterHashes: fold.parameterHashes,
-			security: securityKey(this.settings),
+			security: fold.security,
 		};
 		this.sessionManager.appendCustomEntry(COMMITTED_HEAD_CUSTOM_TYPE, data);
 	}
@@ -10165,7 +10164,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/** Replaces connected MCP tools, enabling new names without changing existing selections. */
-	refreshMCPTools(mcpTools: CustomTool[], options?: { userServers?: readonly string[] }): Promise<void> {
+	refreshMCPTools(mcpTools: CustomTool[], options?: MCPToolRefreshOptions): Promise<void> {
 		return this.#tools.refreshMCPTools(mcpTools, options);
 	}
 
