@@ -271,7 +271,11 @@ export class ExtensionUiController {
 	async initHooksAndCustomTools(): Promise<void> {
 		const uiContext: ExtensionHostUIContext = {
 			promptCacheRemainingMs: () => this.ctx.session.promptCacheRemainingMs,
-			requestReload: () => this.ctx.session.requestReload(() => reloadTuiPluginState(this.ctx, true)),
+			requestReload: () => {
+				const done = this.ctx.session.requestReload(() => reloadTuiPluginState(this.ctx, true));
+				done.catch(error => this.ctx.showError(errorMessage(error)));
+				return done;
+			},
 			timeoutStartsOnPresentation: true,
 			supportsEditor: true,
 			select: (title, options, dialogOptions) => this.showCollabAwareSelector(title, options, dialogOptions),

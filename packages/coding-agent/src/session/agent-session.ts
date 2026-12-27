@@ -4001,11 +4001,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// A mid-turn hook runs detached. Never wait here for idle or for a replacement
 				// extension whose session_start may itself wait for compaction cleanup.
 				this.#postCompactionCall = true;
-				const pending = this.#pendingSourceReload;
-				if (pending) {
-					clearTimeout(pending.expiry);
-					void this.#checkSourceReload(pending);
-				}
+				this.#recheckSourceReload();
 			},
 			shakeAnchorSnapshot: (assistant, tokensRemoved) => this.#stats.shakeAnchorSnapshot(assistant, tokensRemoved),
 			getContextBreakdown: options => this.getContextBreakdown(options),
@@ -8118,6 +8114,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#restartHeads(): void {
 		this.#postCompactionCall = false;
+		this.#recheckSourceReload();
 		this.#prefixEpoch++;
 		this.#prefixEpochGuard.reset();
 		this.#pinnedTextVerbosity.clear();
@@ -8395,11 +8392,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** A source change can wait through many turns. It must not hold the submission gate while warm. */
 	requestReload(reload: () => Promise<ExtensionReloadResult | null>): Promise<void> {
 		if (this.#isDisposed) return Promise.resolve();
-		if (this.#pendingSourceReload) return this.#pendingSourceReload.done.promise;
-		const pending: PendingSourceReload = { reload, done: Promise.withResolvers<void>() };
-		this.#pendingSourceReload = pending;
+		this.#pendingSourceReload ??= { reload, done: Promise.withResolvers<void>() };
+		this.#recheckSourceReload();
+		return this.#pendingSourceReload.done.promise;
+	}
+
+	#recheckSourceReload(): void {
+		const pending = this.#pendingSourceReload;
+		if (!pending) return;
+		clearTimeout(pending.expiry);
 		void this.#checkSourceReload(pending);
-		return pending.done.promise;
 	}
 
 	async #checkSourceReload(pending: PendingSourceReload): Promise<void> {
@@ -17174,6 +17176,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// retry-fallback on the error path.
 		if (isChanging) {
 			this.#emit({ type: "model_changed" });
+			this.#recheckSourceReload();
 		}
 
 		// A model that cannot replay the latest provider-native compaction reads

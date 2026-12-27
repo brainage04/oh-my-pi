@@ -438,7 +438,7 @@ export type ExtensionApprovalAnswer =
 export interface ExtensionUIContext {
 	/** TUI only. Zero when cold, Infinity while writing or without a deadline. */
 	promptCacheRemainingMs?(): number;
-	/** Reload sources after compaction or at cold idle. Do not await completion in an event handler. */
+	/** Reload after compaction or at cold idle. The TUI reports failures. Handle rejection outside the event handler; never await it inside one. */
 	requestReload?(): Promise<void>;
 	/** True when selector timeouts start only after the dialog is presented. */
 	timeoutStartsOnPresentation?: boolean;
