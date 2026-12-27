@@ -1034,6 +1034,12 @@ function historyRevision(messages: readonly AgentMessage[], length: number): num
 	return revision;
 }
 
+interface PendingSourceReload {
+	reload: () => Promise<ExtensionReloadResult | null>;
+	done: PromiseWithResolvers<void>;
+	expiry?: NodeJS.Timeout;
+}
+
 /** What a branch says about the prompt cache its newest cached reply left. */
 interface BranchPromptCacheObservation {
 	reply: AssistantMessage;
@@ -1476,6 +1482,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** The last core `agent_end` handed to {@link #endLoop}; a failed maintenance pass ends any other. */
 	/** A {@link reloadAll} waiting for the agent to yield. */
 	#queuedReload: { keepCache: boolean; outcome: Promise<ReloadOutcome> } | undefined;
+	#pendingSourceReload: PendingSourceReload | undefined;
+	#postCompactionCall = false;
 	/** Pending while a reload swaps extensions; resolves when submissions may continue. */
 	#reloadGate: Promise<void> | undefined;
 	/** Marks work the reload itself runs, with its {@link #reloadGate}. */
@@ -3517,7 +3525,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			headFoldAllowed: (modelKey, foldedAtSeq) =>
 				foldedAtSeq < this.#forcedHeadSeq ||
 				this.#promptCachePersistentFor(modelKey) ||
-				(!this.#promptCacheWarmFor(modelKey) && !this.#promptCacheBeingWritten(modelKey)),
+				(this.#promptCacheRemainingFor(modelKey) === 0 && !this.#promptCacheBeingWritten(modelKey)),
 			onHeadFolded: fold => this.#onHeadFolded(fold),
 			persistedHead: model => this.#persistedHeadFor(model),
 			clearMemoryPromotionSnapshot: () => this.#memory.clearPromotionSnapshot(),
@@ -3989,6 +3997,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					logger.warn("Head fold after compaction failed", { error: String(error) });
 				});
 			},
+			onCompactionCommitted: () => {
+				// A mid-turn hook runs detached. Never wait here for idle or for a replacement
+				// extension whose session_start may itself wait for compaction cleanup.
+				this.#postCompactionCall = true;
+				const pending = this.#pendingSourceReload;
+				if (pending) {
+					clearTimeout(pending.expiry);
+					void this.#checkSourceReload(pending);
+				}
+			},
 			shakeAnchorSnapshot: (assistant, tokensRemoved) => this.#stats.shakeAnchorSnapshot(assistant, tokensRemoved),
 			getContextBreakdown: options => this.getContextBreakdown(options),
 			getServerManagedOccupancy: (model, messages) => this.#stats.getServerManagedOccupancy(model, messages),
@@ -4021,7 +4039,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			),
 		);
 		// Every model call folds held head drift when that has become free (cold cache, forced event, model switch).
-		this.addDisposer(this.agent.addBeforeModelCallHook(() => this.#tools.reconcileHead()));
+		this.addDisposer(
+			this.agent.addBeforeModelCallHook(async () => {
+				if (this.#postCompactionCall) {
+					this.#postCompactionCall = false;
+					await this.#consumeSourceReload();
+				}
+				await this.#tools.reconcileHead();
+			}),
+		);
 		// Model and thinking changes are committed by the call that sends them, not when they are picked.
 		this.addDisposer(this.agent.addBeforeModelCallHook(() => this.#commitRequestShape()));
 		// A session that moves to another file gets a new id for the same list: no list write tells the todo backend.
@@ -8060,20 +8086,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/**
-	 * Whether `modelKey`'s prompt cache still holds this branch's prefix: its newest cached reply on
-	 * the branch (or the warmer's live entry for it) is within the cache lifetime, with no history
-	 * rewrite after it. Persistent caches stay warm. Decides whether a held head may fold.
+	 * Milliseconds left on the branch's newest cached reply for this model, including live
+	 * keepalives. A history rewrite invalidates the prefix even for a persistent cache.
 	 */
-	#promptCacheWarmFor(modelKey: string, nowMs = Date.now()): boolean {
+	#promptCacheRemainingFor(modelKey: string, nowMs = Date.now()): number {
 		const [provider = "", modelId = ""] = modelKey.split("\u0000");
 		const observed = this.#branchPromptCacheScanned().byModel.get(cacheModelKey(provider, modelId));
-		if (!observed || observed.compacted || observed.refreshMissed) return false;
+		if (!observed || observed.compacted || observed.refreshMissed) return 0;
 		const model = this.#modelRegistry.find(provider, modelId);
-		if (!model) return false;
-		if (isPromptCachePersistent(model)) return true;
+		if (!model) return 0;
+		if (isPromptCachePersistent(model)) return Infinity;
 		const isOAuth = model.api === "anthropic-messages" && this.#modelRegistry.isUsingOAuth(model);
 		const tier = observedPromptCacheTier(observed.reply.usage) ?? resolvePromptCacheTier(model, undefined, isOAuth);
-		if (tier === undefined) return false;
+		if (tier === undefined) return 0;
 		let expiresAt = Math.max(observed.reply.timestamp, observed.warmedAt) + promptCacheTtlMs(model, tier);
 		// The warmer's live keepalive can outlast what the branch records.
 		const confirmed =
@@ -8083,7 +8108,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (confirmed) {
 			expiresAt = Math.max(expiresAt, confirmed.touchedAt + confirmed.ttlMs, confirmed.keptAliveUntil ?? 0);
 		}
-		return nowMs < expiresAt;
+		return Math.max(0, expiresAt - nowMs);
 	}
 
 	/**
@@ -8092,6 +8117,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * the next allowed reconcile folds whatever differs.
 	 */
 	#restartHeads(): void {
+		this.#postCompactionCall = false;
 		this.#prefixEpoch++;
 		this.#prefixEpochGuard.reset();
 		this.#pinnedTextVerbosity.clear();
@@ -8359,6 +8385,68 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return result ?? null;
 	}
 
+	get promptCacheRemainingMs(): number {
+		const model = this.model;
+		if (!model) return 0;
+		if (this.#replyPendingFor === cacheModelKey(model.provider, model.id)) return Infinity;
+		return this.#promptCacheRemainingFor(wireModelKey(model));
+	}
+
+	/** A source change can wait through many turns. It must not hold the submission gate while warm. */
+	requestReload(reload: () => Promise<ExtensionReloadResult | null>): Promise<void> {
+		if (this.#isDisposed) return Promise.resolve();
+		if (this.#pendingSourceReload) return this.#pendingSourceReload.done.promise;
+		const pending: PendingSourceReload = { reload, done: Promise.withResolvers<void>() };
+		this.#pendingSourceReload = pending;
+		void this.#checkSourceReload(pending);
+		return pending.done.promise;
+	}
+
+	async #checkSourceReload(pending: PendingSourceReload): Promise<void> {
+		try {
+			await this.loadDeferredExtensions();
+			do {
+				await this.#reloadGate;
+				await this.#maintenance.waitForContextReplacement();
+				await this.waitForAdmittedSubmissions();
+				await this.waitForIdle();
+			} while (
+				this.#reloadGate ||
+				this.#maintenance.waitForContextReplacement() ||
+				this.hasAdmittedSubmission ||
+				this.isStreaming
+			);
+			if (pending !== this.#pendingSourceReload) return;
+			const remaining = this.promptCacheRemainingMs;
+			if (remaining === 0) await this.#consumeSourceReload();
+			else if (Number.isFinite(remaining)) {
+				clearTimeout(pending.expiry);
+				pending.expiry = setTimeout(() => void this.#checkSourceReload(pending), remaining);
+				pending.expiry.unref();
+			}
+		} catch (error) {
+			if (pending !== this.#pendingSourceReload) return;
+			this.#pendingSourceReload = undefined;
+			pending.done.reject(error);
+		}
+	}
+
+	async #consumeSourceReload(): Promise<void> {
+		const pending = this.#pendingSourceReload;
+		if (!pending || this.#reloadGate) return;
+		this.#postCompactionCall = false;
+		this.#pendingSourceReload = undefined;
+		clearTimeout(pending.expiry);
+		try {
+			const { errors } = await this.#runReload(pending.reload, true);
+			if (errors.length) throw new Error(errors.map(({ path, error }) => `${path}: ${error}`).join("\n"));
+			pending.done.resolve();
+		} catch (error) {
+			// A failed import belongs to the requester, not the turn that committed compaction.
+			pending.done.reject(error);
+		}
+	}
+
 	/** Whether {@link reloadAll} would wait before it starts, rather than run at once. */
 	get reloadWouldWait(): boolean {
 		return (
@@ -8392,7 +8480,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		queued: { keepCache: boolean },
 		reload: () => Promise<ExtensionReloadResult | null | void>,
 	): Promise<ReloadOutcome> {
-		const { promise: gate, resolve: open } = Promise.withResolvers<void>();
 		try {
 			// Extensions still to load would otherwise join after the reload, as a second instance.
 			await this.loadDeferredExtensions();
@@ -8401,17 +8488,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				await this.waitForAdmittedSubmissions();
 				await this.waitForIdle();
 			} while (this.#reloadGate || this.#admittedSubmissionCount > 0 || this.isStreaming);
-			this.#reloadGate = gate;
 		} finally {
 			this.#queuedReload = undefined;
 		}
+		return this.#runReload(reload, queued.keepCache);
+	}
+
+	async #runReload(
+		reload: () => Promise<ExtensionReloadResult | null | void>,
+		keepCache: boolean,
+	): Promise<ReloadOutcome> {
+		const { promise: gate, resolve: open } = Promise.withResolvers<void>();
+		this.#reloadGate = gate;
 		try {
 			const errors: ReloadOutcome["errors"] = [];
 			if (this.#isDisposed) return { head: "unchanged", errors };
 			const head = await this.#reloadScope.run(gate, () =>
 				this.foldHead(async () => {
 					errors.push(...((await reload())?.errors ?? []));
-				}, queued.keepCache),
+				}, keepCache),
 			);
 			return { head, errors };
 		} finally {
@@ -8961,6 +9056,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	beginDispose(): void {
 		this.#independentMoveWriter.assertWritable();
 		this.#isDisposed = true;
+		clearTimeout(this.#pendingSourceReload?.expiry);
+		this.#pendingSourceReload?.done.resolve();
+		this.#pendingSourceReload = undefined;
 		this.#wakeInFlightDrainWaiters();
 		this.#wakeQueueDrainWaiters();
 		for (const dispose of this.#disposers.splice(0)) dispose();

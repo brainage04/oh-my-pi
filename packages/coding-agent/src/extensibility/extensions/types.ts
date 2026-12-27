@@ -436,6 +436,10 @@ export type ExtensionApprovalAnswer =
 // and may be invoked from event handlers that have already taken the agent
 // loop's lock — hooks intentionally cannot.
 export interface ExtensionUIContext {
+	/** TUI only. Zero when cold, Infinity while writing or without a deadline. */
+	promptCacheRemainingMs?(): number;
+	/** Reload sources after compaction or at cold idle. Do not await completion in an event handler. */
+	requestReload?(): Promise<void>;
 	/** True when selector timeouts start only after the dialog is presented. */
 	timeoutStartsOnPresentation?: boolean;
 	/** True when pasteToEditor updates a local or remote composer; absent means unsupported. */

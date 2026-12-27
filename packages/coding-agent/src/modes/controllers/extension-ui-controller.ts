@@ -53,6 +53,7 @@ import type { ComposerOwner, InteractiveModeContext, InteractiveSelectorDialogOp
 import type { SessionUiTeardown } from "../../session/agent-session";
 import { computeSessionContextBreakdownWithSavings } from "../../session/context-usage-runtime";
 import { normalizeCustomMessagePayload, USER_INTERRUPT_LABEL } from "../../session/messages";
+import { reloadTuiPluginState } from "../../slash-commands/builtin-marketplace";
 import { launchTerminal } from "../../subprocess/terminal-launch";
 import { approvalAnswerForChoice, approvalChoiceLabels, approvalOnceLabel } from "../../tools/approval";
 import {
@@ -269,6 +270,8 @@ export class ExtensionUiController {
 	/** Initialize the hook system with TUI-based UI context. */
 	async initHooksAndCustomTools(): Promise<void> {
 		const uiContext: ExtensionHostUIContext = {
+			promptCacheRemainingMs: () => this.ctx.session.promptCacheRemainingMs,
+			requestReload: () => this.ctx.session.requestReload(() => reloadTuiPluginState(this.ctx, true)),
 			timeoutStartsOnPresentation: true,
 			supportsEditor: true,
 			select: (title, options, dialogOptions) => this.showCollabAwareSelector(title, options, dialogOptions),

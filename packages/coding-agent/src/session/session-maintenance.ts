@@ -667,6 +667,7 @@ export interface SessionMaintenanceHost {
 	/** Re-aligns advisors after an in-place prune their own contexts already cover (no re-prime). */
 	rebaseAdvisorPrefix(reason: string): void;
 	rebaseAfterCompaction(): void;
+	onCompactionCommitted(): void;
 	shakeAnchorSnapshot(
 		assistant: AssistantMessage,
 		tokensRemoved: number,
@@ -3578,6 +3579,7 @@ export class SessionMaintenance {
 				await compactEmit;
 			}
 		}
+		this.#host.onCompactionCommitted();
 		return savedCompactionEntry;
 	}
 
@@ -6347,6 +6349,7 @@ export class SessionMaintenance {
 				fromExtension: false,
 			});
 		}
+		this.#host.onCompactionCommitted();
 		this.#host.emitNotice(
 			"info",
 			`Compaction dead-end recovery: rebuilt the trailing snapcompact archive at a smaller frame budget (${archive.frames.length} → ${rebuilt.frames.length} frames) so maintenance could make progress.`,

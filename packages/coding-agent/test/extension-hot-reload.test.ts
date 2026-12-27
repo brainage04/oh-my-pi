@@ -8,6 +8,7 @@ import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { loadCustomTools } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/loader";
+import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
 import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
 import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -17,6 +18,7 @@ import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { compactionResult, toolCallResponse } from "./helpers/agent-session-8";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
 afterEach(() => {
@@ -24,7 +26,11 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function createTestSession(cwd: string, options: CreateAgentSessionOptions = {}) {
+async function createTestSession(
+	cwd: string,
+	options: CreateAgentSessionOptions = {},
+	mode: "print" | "tui" = "print",
+) {
 	const authStorage = createInMemoryAuthStorage();
 	const modelRegistry = new ModelRegistry(authStorage, path.join(cwd, "models.yml"));
 	const settings = Settings.isolated({ "startup.quiet": true, "marketplace.autoUpdate": "off" });
@@ -49,10 +55,22 @@ async function createTestSession(cwd: string, options: CreateAgentSessionOptions
 		const runner = session.extensionRunner!;
 		runner.setFlagValue("hot-reload-flag", "cli");
 		const errors: unknown[] = [];
-		await initializeExtensions(session, {
-			reportSendError: (_action, error) => errors.push(error),
-			reportRuntimeError: error => errors.push(error),
-		});
+		if (mode === "tui") {
+			const ctx = createInteractiveModeContext({
+				session,
+				sessionManager,
+				settings: session.settings,
+				setToolUIContext: vi.fn(),
+				refreshSlashCommandState: vi.fn(async () => {}),
+				showError: message => void errors.push(message),
+			});
+			await new ExtensionUiController(ctx).initHooksAndCustomTools();
+		} else {
+			await initializeExtensions(session, {
+				reportSendError: (_action, error) => errors.push(error),
+				reportRuntimeError: error => errors.push(error),
+			});
+		}
 		const live = session;
 		return {
 			session: live,
@@ -282,27 +300,31 @@ async function cacheReloadSession(dir: TempDir, responses: MockHandler[] = []) {
 	await Bun.write(file, extensionSource("v1"));
 	let veto = false;
 	let onCompact: (() => void) | undefined;
-	const live = await createTestSession(dir.path(), {
-		additionalExtensionPaths: [file],
-		settings: Settings.isolated({
-			"startup.quiet": true,
-			"marketplace.autoUpdate": "off",
-			"compaction.enabled": true,
-			"compaction.methodOrder": ["soft"],
-			"compaction.keepRecentTokens": 1,
-			"compaction.thresholdTokens": 50_000,
-			"compaction.midTurnEnabled": true,
-			"compaction.autoContinue": false,
-		}),
-		extensions: [
-			pi => {
-				pi.on("session_before_compact", event =>
-					veto ? { cancel: true } : { compaction: compactionResult(event.preparation) },
-				);
-				pi.on("session_compact", () => onCompact?.());
-			},
-		],
-	});
+	const live = await createTestSession(
+		dir.path(),
+		{
+			additionalExtensionPaths: [file],
+			settings: Settings.isolated({
+				"startup.quiet": true,
+				"marketplace.autoUpdate": "off",
+				"compaction.enabled": true,
+				"compaction.methodOrder": ["soft"],
+				"compaction.keepRecentTokens": 1,
+				"compaction.thresholdTokens": 50_000,
+				"compaction.midTurnEnabled": true,
+				"compaction.autoContinue": false,
+			}),
+			extensions: [
+				pi => {
+					pi.on("session_before_compact", event =>
+						veto ? { cancel: true } : { compaction: compactionResult(event.preparation) },
+					);
+					pi.on("session_compact", () => onCompact?.());
+				},
+			],
+		},
+		"tui",
+	);
 	const { session, modelRegistry } = live;
 	vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
 	const model = session.agent.requireModel();
@@ -316,7 +338,8 @@ async function cacheReloadSession(dir: TempDir, responses: MockHandler[] = []) {
 	return {
 		...live,
 		edit: () => Bun.write(file, extensionSource("v2")),
-		request: () => session.requestReload(() => session.reloadSources(true)),
+		request: live.runner.getUIContext().requestReload!,
+		remaining: live.runner.getUIContext().promptCacheRemainingMs!,
 		veto: (value: boolean) => {
 			veto = value;
 		},
@@ -335,7 +358,7 @@ test("cache-aware reload replaces a cold idle extension without sending a prompt
 	await using dir = await TempDir.create("@omp-cold-reload-");
 	await using live = await cacheReloadSession(dir);
 	await live.edit();
-	expect(live.session.promptCacheRemainingMs).toBe(0);
+	expect(live.remaining()).toBe(0);
 	await live.request();
 	expect(live.session.getEnabledToolNames()).toContain("extension_v2");
 	expect(live.heads()).toEqual([]);
@@ -356,9 +379,13 @@ test("cache-aware reload waits for the active tool loop to finish", async () => 
 	const turn = live.session.prompt("use the extension");
 	await started.promise;
 	await live.edit();
-	const reload = live.request();
-	release.resolve();
-	await turn;
+	let reload: Promise<void>;
+	try {
+		reload = live.request();
+	} finally {
+		release.resolve();
+		await turn;
+	}
 	await reload;
 	expect(live.heads().map(head => head.tools)).toEqual([["extension_v1"], ["extension_v1"]]);
 	expect(JSON.stringify(live.session.messages)).toContain("finished");
@@ -370,7 +397,7 @@ test("cache-aware reload preserves a warm head across a veto and applies once af
 	await using live = await cacheReloadSession(dir);
 	const { session } = live;
 	await session.prompt("one");
-	expect(session.promptCacheRemainingMs).toBeGreaterThan(0);
+	expect(live.remaining()).toBeGreaterThan(0);
 	await live.edit();
 	const reload = live.request();
 	await session.prompt("two");
