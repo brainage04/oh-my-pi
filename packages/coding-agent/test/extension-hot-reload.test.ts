@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setImmediate as nextTick } from "node:timers/promises";
 import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core";
 import { createMockModel, type MockHandler } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
@@ -363,6 +364,30 @@ test("cache-aware reload replaces a cold idle extension without sending a prompt
 	expect(live.session.getEnabledToolNames()).toContain("extension_v2");
 	expect(live.heads()).toEqual([]);
 }, 30_000);
+
+test("cache-aware reload rechecks a warm request when switching to a cold model", async () => {
+	await using dir = await TempDir.create("@omp-model-reload-");
+	await using live = await cacheReloadSession(dir);
+	await live.session.prompt("one");
+	await live.edit();
+	const reload = live.request();
+	await live.session.prompt("two");
+	await live.session.waitForIdle();
+	await nextTick();
+	expect(live.heads()[1]).toEqual(live.heads()[0]);
+	vi.spyOn(live.modelRegistry, "hasConfiguredAuth").mockReturnValue(true);
+	await live.session.setModel(getBundledModel("openai", "gpt-4o"), "default", { persist: false });
+	await reload;
+	expect(live.session.getEnabledToolNames()).toContain("extension_v2");
+}, 10_000);
+
+test("cache-aware reload reports a failed import even when the hook does not await it", async () => {
+	await using dir = await TempDir.create("@omp-broken-reload-");
+	await using live = await cacheReloadSession(dir);
+	await Bun.write(dir.join("cache-reload.ts"), `throw new Error("bad extension import")`);
+	void live.request();
+	await vi.waitFor(() => expect(live.errors.join("\n")).toContain("bad extension import"));
+});
 
 test("cache-aware reload waits for the active tool loop to finish", async () => {
 	await using dir = await TempDir.create("@omp-active-reload-");
