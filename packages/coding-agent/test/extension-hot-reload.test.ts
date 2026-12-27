@@ -2,7 +2,8 @@ import { afterEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core";
+import { createMockModel, type MockHandler } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -14,6 +15,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { compactionResult, toolCallResponse } from "./helpers/agent-session-8";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -273,6 +275,143 @@ test("a reload during a reply waits for the agent to yield and holds new prompts
 	expect(events.slice(0, 6)).toEqual(["reply", "first", "first done", "third", "third done", "reply"]);
 	expect(offered.slice(1).every(names => names.join() === "extension_v2")).toBe(true);
 	expect(JSON.stringify(session.messages)).toContain("job result");
+}, 30_000);
+
+async function cacheReloadSession(dir: TempDir, responses: MockHandler[] = []) {
+	const file = dir.join("cache-reload.ts");
+	await Bun.write(file, extensionSource("v1"));
+	let veto = false;
+	let onCompact: (() => void) | undefined;
+	const live = await createTestSession(dir.path(), {
+		additionalExtensionPaths: [file],
+		settings: Settings.isolated({
+			"startup.quiet": true,
+			"marketplace.autoUpdate": "off",
+			"compaction.enabled": true,
+			"compaction.methodOrder": ["soft"],
+			"compaction.keepRecentTokens": 1,
+			"compaction.thresholdTokens": 50_000,
+			"compaction.midTurnEnabled": true,
+			"compaction.autoContinue": false,
+		}),
+		extensions: [
+			pi => {
+				pi.on("session_before_compact", event =>
+					veto ? { cancel: true } : { compaction: compactionResult(event.preparation) },
+				);
+				pi.on("session_compact", () => onCompact?.());
+			},
+		],
+	});
+	const { session, modelRegistry } = live;
+	vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
+	const model = session.agent.requireModel();
+	const mock = createMockModel({
+		id: model.id,
+		provider: model.provider,
+		responses,
+		handler: { content: ["answer"], usage: { input: 1000, cacheWrite: 100 } },
+	});
+	session.agent.streamFn = mock.stream;
+	return {
+		...live,
+		edit: () => Bun.write(file, extensionSource("v2")),
+		request: () => session.requestReload(() => session.reloadSources(true)),
+		veto: (value: boolean) => {
+			veto = value;
+		},
+		onCompact: (handler: () => void) => {
+			onCompact = handler;
+		},
+		heads: () =>
+			mock.calls.map(({ context }) => ({
+				prompt: context.systemPrompt,
+				tools: context.tools?.filter(tool => tool.name.startsWith("extension_")).map(tool => tool.name),
+			})),
+	};
+}
+
+test("cache-aware reload replaces a cold idle extension without sending a prompt", async () => {
+	await using dir = await TempDir.create("@omp-cold-reload-");
+	await using live = await cacheReloadSession(dir);
+	await live.edit();
+	expect(live.session.promptCacheRemainingMs).toBe(0);
+	await live.request();
+	expect(live.session.getEnabledToolNames()).toContain("extension_v2");
+	expect(live.heads()).toEqual([]);
+}, 30_000);
+
+test("cache-aware reload waits for the active tool loop to finish", async () => {
+	await using dir = await TempDir.create("@omp-active-reload-");
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	await using live = await cacheReloadSession(dir, [
+		async () => {
+			started.resolve();
+			await release.promise;
+			return toolCallResponse("extension_v1", {});
+		},
+		{ content: ["finished"] },
+	]);
+	const turn = live.session.prompt("use the extension");
+	await started.promise;
+	await live.edit();
+	const reload = live.request();
+	release.resolve();
+	await turn;
+	await reload;
+	expect(live.heads().map(head => head.tools)).toEqual([["extension_v1"], ["extension_v1"]]);
+	expect(JSON.stringify(live.session.messages)).toContain("finished");
+	expect(live.session.getEnabledToolNames()).toContain("extension_v2");
+}, 30_000);
+
+test("cache-aware reload preserves a warm head across a veto and applies once after manual compaction", async () => {
+	await using dir = await TempDir.create("@omp-warm-reload-");
+	await using live = await cacheReloadSession(dir);
+	const { session } = live;
+	await session.prompt("one");
+	expect(session.promptCacheRemainingMs).toBeGreaterThan(0);
+	await live.edit();
+	const reload = live.request();
+	await session.prompt("two");
+	live.veto(true);
+	await expect(session.compact()).rejects.toBeInstanceOf(CompactionCancelledError);
+	await session.prompt("three");
+	const [original, warm, afterVeto] = live.heads();
+	expect(original?.tools).toEqual(["extension_v1"]);
+	expect(warm).toEqual(original);
+	expect(afterVeto).toEqual(original);
+	expect(session.getEnabledToolNames()).toContain("extension_v1");
+
+	live.veto(false);
+	await session.compact();
+	await session.prompt("four");
+	await session.prompt("five");
+	await reload;
+	const [, , , first, second] = live.heads();
+	expect(first?.tools).toEqual(["extension_v2"]);
+	expect(second).toEqual(first);
+	expect(live.errors).toHaveLength(1);
+}, 30_000);
+
+test("cache-aware reload from session_compact reaches the first automatic continuation", async () => {
+	await using dir = await TempDir.create("@omp-auto-reload-");
+	await using live = await cacheReloadSession(dir, [
+		{ content: ["answer"], usage: { input: 1000, cacheWrite: 100 } },
+		{ ...toolCallResponse("extension_v1", {}), usage: { input: 90_000 } },
+	]);
+	await live.session.prompt("one");
+	await live.edit();
+	let reload: Promise<void> | undefined;
+	live.onCompact(() => {
+		reload = live.request();
+	});
+	await live.session.prompt("use the extension");
+	expect(live.sessionManager.getLatestCompaction()?.summary).toBe("compacted");
+	expect(live.heads().map(head => head.tools)).toEqual([["extension_v1"], ["extension_v1"], ["extension_v2"]]);
+	await reload;
+	await live.session.prompt("next");
+	expect(live.heads()[3]).toEqual(live.heads()[2]);
 }, 30_000);
 
 test("reload picks up edited, added, broken and removed standalone tools, and later sessions share them", async () => {
